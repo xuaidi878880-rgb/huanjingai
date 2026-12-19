@@ -42,7 +42,12 @@ private data class CharacterCard(
     val systemPrompt: String = "",
     val creatorNotes: String = "",
     val tags: List<String> = emptyList(),
-    val longMemory: String = ""
+    val longMemory: String = "",
+    val speechStyle: String = "",
+    val relationship: String = "",
+    val characterGoal: String = "",
+    val postHistoryInstructions: String = "",
+    val alternateGreetings: List<String> = emptyList()
 )
 private data class WorldEntry(
     val id: String = UUID.randomUUID().toString(),
@@ -357,14 +362,16 @@ private fun HuanJingApp() {
                         Spacer(Modifier.weight(1f))
                         TextButton(onClick = {
                             val newId = UUID.randomUUID().toString()
-                            sessions = sessions + (newId to emptyList())
+                            val opening = selectedCharacter.firstMessage.trim()
+                            val openingMessages = if (opening.isNotEmpty()) listOf(ChatMessage("assistant", opening)) else emptyList()
+                            sessions = sessions + (newId to openingMessages)
                             sessionOwners = sessionOwners + (newId to selectedCharacter.id)
                             sessionTitles = sessionTitles + (newId to "新剧情线 ${characterThreads.size + 1}")
                             activeSessions = activeSessions + (selectedCharacter.id to newId)
                             prefs.edit().putString("sessions", sessionsToJson(sessions).toString()).apply()
                             persistThreadMetadata()
                             draft = ""
-                            status = "已创建独立剧情线"
+                            status = if (opening.isNotEmpty()) "新剧情线已创建，已载入角色开场白" else "已创建独立剧情线"
                         }, enabled = !busy) { Text("＋ 新建") }
                         if (characterThreads.size > 1) TextButton(onClick = {
                             sessions = sessions - activeThreadId
@@ -731,6 +738,11 @@ private fun CharacterEditorDialog(
     var prompt by remember { mutableStateOf(initial?.systemPrompt ?: "") }
     var notes by remember { mutableStateOf(initial?.creatorNotes ?: "") }
     var memory by remember { mutableStateOf(initial?.longMemory ?: "") }
+    var speechStyle by remember { mutableStateOf(initial?.speechStyle ?: "") }
+    var relationship by remember { mutableStateOf(initial?.relationship ?: "") }
+    var characterGoal by remember { mutableStateOf(initial?.characterGoal ?: "") }
+    var postHistory by remember { mutableStateOf(initial?.postHistoryInstructions ?: "") }
+    var greetings by remember { mutableStateOf(initial?.alternateGreetings?.joinToString("\n---\n") ?: "") }
     var tags by remember { mutableStateOf(initial?.tags?.joinToString(", ") ?: "") }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -746,6 +758,11 @@ private fun CharacterEditorDialog(
                 item { OutlinedTextField(prompt, { prompt = it }, label = { Text("额外系统指令") }, minLines = 2) }
                 item { OutlinedTextField(notes, { notes = it }, label = { Text("创作者备注") }, minLines = 2) }
                 item { OutlinedTextField(memory, { memory = it }, label = { Text("长期记忆（持续影响角色行为）") }, minLines = 3) }
+                item { OutlinedTextField(speechStyle, { speechStyle = it }, label = { Text("语言风格 / 表达习惯") }, minLines = 2) }
+                item { OutlinedTextField(relationship, { relationship = it }, label = { Text("与用户的关系 / 当前关系阶段") }, minLines = 2) }
+                item { OutlinedTextField(characterGoal, { characterGoal = it }, label = { Text("角色目标 / 行为动机") }, minLines = 2) }
+                item { OutlinedTextField(postHistory, { postHistory = it }, label = { Text("后置指令（每轮回复前生效）") }, minLines = 3) }
+                item { OutlinedTextField(greetings, { greetings = it }, label = { Text("备用开场白（用单独一行 --- 分隔）") }, minLines = 3) }
                 item { OutlinedTextField(tags, { tags = it }, label = { Text("标签（逗号分隔）") }, singleLine = true) }
             }
         },
@@ -757,7 +774,12 @@ private fun CharacterEditorDialog(
                     scenario = scenario, firstMessage = first, exampleDialogue = examples,
                     systemPrompt = prompt, creatorNotes = notes,
                     tags = tags.split(",").map { it.trim() }.filter { it.isNotEmpty() },
-                    longMemory = memory
+                    longMemory = memory,
+                    speechStyle = speechStyle,
+                    relationship = relationship,
+                    characterGoal = characterGoal,
+                    postHistoryInstructions = postHistory,
+                    alternateGreetings = greetings.split("\n---\n").map { it.trim() }.filter { it.isNotEmpty() }
                 ))
             }) { Text("保存") }
         },
@@ -860,10 +882,14 @@ private fun buildSystemPrompt(card: CharacterCard, entries: List<WorldEntry>, wo
         if (card.personality.isNotBlank()) appendLine("性格：${card.personality}")
         if (card.scenario.isNotBlank()) appendLine("背景与场景：${card.scenario}")
         if (card.exampleDialogue.isNotBlank()) appendLine("示例对话：${card.exampleDialogue}")
+        if (card.speechStyle.isNotBlank()) appendLine("【语言风格与表达习惯】\n${card.speechStyle}")
+        if (card.relationship.isNotBlank()) appendLine("【与用户的关系】\n${card.relationship}")
+        if (card.characterGoal.isNotBlank()) appendLine("【角色目标与行为动机】\n${card.characterGoal}")
         if (card.creatorNotes.isNotBlank()) appendLine("创作者备注：${card.creatorNotes}")
         if (card.longMemory.isNotBlank()) appendLine("\n【角色长期记忆】\n${card.longMemory}\n请在后续互动中保持这些记忆的一致性。")
         if (threadMemory.isNotBlank()) appendLine("\n【当前剧情线自动记忆】\n$threadMemory\n这是本剧情线此前对话的摘要，优先保持其中已确认事实与关系连续。")
         if (card.systemPrompt.isNotBlank()) appendLine("额外指令：${card.systemPrompt}")
+        if (card.postHistoryInstructions.isNotBlank()) appendLine("\n【每轮回复前必须遵守的后置指令】\n${card.postHistoryInstructions}")
         if (world != null) {
             appendLine("\n【当前故事世界：${world.name}】")
             if (world.genre.isNotBlank()) appendLine("题材风格：${world.genre}")
@@ -930,7 +956,10 @@ private fun charactersToJson(cards: List<CharacterCard>): JSONArray = JSONArray(
         .put("scenario", card.scenario).put("first_mes", card.firstMessage)
         .put("mes_example", card.exampleDialogue).put("system_prompt", card.systemPrompt)
         .put("creator_notes", card.creatorNotes).put("tags", JSONArray(card.tags))
-        .put("long_memory", card.longMemory)) }
+        .put("long_memory", card.longMemory)
+        .put("speech_style", card.speechStyle).put("relationship", card.relationship)
+        .put("character_goal", card.characterGoal).put("post_history_instructions", card.postHistoryInstructions)
+        .put("alternate_greetings", JSONArray(card.alternateGreetings))) }
 }
 
 private fun loadCharacters(prefs: android.content.SharedPreferences): List<CharacterCard> {
@@ -958,7 +987,12 @@ private fun parseCharacterArray(array: JSONArray): List<CharacterCard> = (0 unti
         exampleDialogue = o.optString("mes_example"), systemPrompt = o.optString("system_prompt"),
         creatorNotes = o.optString("creator_notes"),
         tags = jsonArrayStrings(o.optJSONArray("tags")),
-        longMemory = o.optString("long_memory")
+        longMemory = o.optString("long_memory"),
+        speechStyle = o.optString("speech_style"),
+        relationship = o.optString("relationship"),
+        characterGoal = o.optString("character_goal"),
+        postHistoryInstructions = o.optString("post_history_instructions"),
+        alternateGreetings = jsonArrayStrings(o.optJSONArray("alternate_greetings"))
     )
 }
 
@@ -974,7 +1008,12 @@ private fun parseCharacterBundle(raw: String): Pair<CharacterCard, List<WorldEnt
         exampleDialogue = data.optString("mes_example"),
         systemPrompt = data.optString("system_prompt"),
         creatorNotes = data.optString("creator_notes"),
-        tags = jsonArrayStrings(data.optJSONArray("tags"))
+        tags = jsonArrayStrings(data.optJSONArray("tags")),
+        speechStyle = data.optString("speech_style"),
+        relationship = data.optString("relationship"),
+        characterGoal = data.optString("character_goal"),
+        postHistoryInstructions = data.optString("post_history_instructions"),
+        alternateGreetings = jsonArrayStrings(data.optJSONArray("alternate_greetings"))
     )
     val book = data.optJSONObject("character_book")
     val array = book?.optJSONArray("entries") ?: JSONArray()
@@ -1007,6 +1046,9 @@ private fun exportCharacterCard(card: CharacterCard, worldEntries: List<WorldEnt
         .put("first_mes", card.firstMessage).put("mes_example", card.exampleDialogue)
         .put("system_prompt", card.systemPrompt).put("creator_notes", card.creatorNotes)
         .put("tags", JSONArray(card.tags)).put("long_memory", card.longMemory)
+        .put("speech_style", card.speechStyle).put("relationship", card.relationship)
+        .put("character_goal", card.characterGoal).put("post_history_instructions", card.postHistoryInstructions)
+        .put("alternate_greetings", JSONArray(card.alternateGreetings))
         .put("character_book", JSONObject().put("name", "${card.name} 世界书").put("entries", entries))
     return JSONObject().put("spec", "chara_card_v2").put("spec_version", "2.0").put("data", data).toString(2)
 }
