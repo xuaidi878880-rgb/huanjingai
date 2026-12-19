@@ -60,7 +60,11 @@ private data class WorldEntry(
     val name: String,
     val keys: List<String>,
     val content: String,
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    val matchMode: String = "包含",
+    val caseSensitive: Boolean = false,
+    val priority: Int = 0,
+    val maxChars: Int = 1800
 )
 private data class WorldProject(
     val id: String = UUID.randomUUID().toString(),
@@ -351,11 +355,8 @@ private fun HuanJingApp() {
         busy = true
         status = "正在连接 AI…"
         val activeEntries = entries.filter { entry ->
-            entry.enabled && entry.keys.any { key ->
-                key.isNotBlank() && (question.contains(key, true) ||
-                    history.takeLast(8).any { it.content.contains(key, true) })
-            }
-        }
+            entry.enabled && worldEntryMatches(entry, question, history)
+        }.sortedByDescending { it.priority }
         val systemPrompt = buildSystemPrompt(selectedCharacter, activeEntries, selectedWorld, threadMemories[activeThreadId].orEmpty(), activeInteractionMode, sceneNotes[activeThreadId].orEmpty())
         scope.launch {
             try {
@@ -404,8 +405,8 @@ private fun HuanJingApp() {
         status = "正在重新生成回复…"
         val question = history.lastOrNull { it.role == "user" }?.content.orEmpty()
         val activeEntries = entries.filter { entry ->
-            entry.enabled && entry.keys.any { key -> key.isNotBlank() && question.contains(key, true) }
-        }
+            entry.enabled && worldEntryMatches(entry, question, history)
+        }.sortedByDescending { it.priority }
         val systemPrompt = buildSystemPrompt(selectedCharacter, activeEntries, selectedWorld, threadMemories[activeThreadId].orEmpty(), activeInteractionMode, sceneNotes[activeThreadId].orEmpty())
         scope.launch {
             try {
@@ -1181,6 +1182,22 @@ private fun createLingerCharacter(): CharacterCard = CharacterCard(
     )
 )
 
+private fun worldEntryMatches(entry: WorldEntry, question: String, history: List<ChatMessage>): Boolean {
+    val haystacks = listOf(question) + history.takeLast(8).map { it.content }
+    return entry.keys.any { rawKey ->
+        val key = rawKey.trim()
+        if (key.isEmpty()) false else haystacks.any { source ->
+            val text = if (entry.caseSensitive) source else source.lowercase()
+            val needle = if (entry.caseSensitive) key else key.lowercase()
+            when (entry.matchMode) {
+                "精确" -> text.trim() == needle
+                "整词" -> Regex("(?<![\\p{L}\\p{N}_])" + Regex.escape(needle) + "(?![\\p{L}\\p{N}_])").containsMatchIn(text)
+                else -> text.contains(needle)
+            }
+        }
+    }
+}
+
 private fun buildSystemPrompt(
     card: CharacterCard,
     entries: List<WorldEntry>,
@@ -1224,7 +1241,7 @@ private fun buildSystemPrompt(
         }
         if (entries.isNotEmpty()) {
             appendLine("\n以下世界书内容因关键词命中而生效，请作为故事背景参考：")
-            entries.forEach { appendLine("\n【${it.name}】\n${it.content}") }
+            entries.forEach { appendLine("\n【${it.name}】\n${it.content.take(it.maxChars.coerceIn(100, 12000))}") }
         }
     }
 }
@@ -1417,7 +1434,9 @@ private fun loadSessions(prefs: android.content.SharedPreferences, cards: List<C
 
 private fun worldBookToJson(entries: List<WorldEntry>): JSONArray = JSONArray().apply {
     entries.forEach { put(JSONObject().put("id", it.id).put("name", it.name)
-        .put("keys", JSONArray(it.keys)).put("content", it.content).put("enabled", it.enabled)) }
+        .put("keys", JSONArray(it.keys)).put("content", it.content).put("enabled", it.enabled)
+        .put("match_mode", it.matchMode).put("case_sensitive", it.caseSensitive)
+        .put("priority", it.priority).put("max_chars", it.maxChars)) }
 }
 
 private fun worldProjectsToJson(worlds: List<WorldProject>): JSONArray = JSONArray().apply {
@@ -1451,7 +1470,11 @@ private fun loadWorldBook(prefs: android.content.SharedPreferences): List<WorldE
             name = o.optString("name", "未命名条目"),
             keys = jsonArrayStrings(o.optJSONArray("keys")),
             content = o.optString("content"),
-            enabled = o.optBoolean("enabled", true)
+            enabled = o.optBoolean("enabled", true),
+            matchMode = o.optString("match_mode", "包含").takeIf { it in listOf("包含", "整词", "精确") } ?: "包含",
+            caseSensitive = o.optBoolean("case_sensitive", false),
+            priority = o.optInt("priority", 0).coerceIn(-999, 999),
+            maxChars = o.optInt("max_chars", 1800).coerceIn(100, 12000)
         )
     }
 } catch (_: Exception) { emptyList() }
