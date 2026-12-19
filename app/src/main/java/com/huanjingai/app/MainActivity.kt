@@ -156,6 +156,11 @@ private fun HuanJingApp() {
     var entries by remember { mutableStateOf(loadWorldBook(prefs)) }
     var worlds by remember { mutableStateOf(loadWorldProjects(prefs)) }
     var selectedWorldId by remember { mutableStateOf(prefs.getString("selected_world_id", "") ?: "") }
+    var threadWorldSelections by remember {
+        mutableStateOf(loadStringMap(prefs, "thread_world_selections").ifEmpty {
+            sessions.keys.associateWith { selectedWorldId }
+        })
+    }
     var draft by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("请在设置中填写可用的 AI 接口") }
@@ -187,10 +192,11 @@ private fun HuanJingApp() {
     var sceneNotes by remember { mutableStateOf(loadStringMap(prefs, "thread_scene_notes")) }
 
     val selectedCharacter = characters.firstOrNull { it.id == selectedId } ?: characters.first()
-    val selectedWorld = worlds.firstOrNull { it.id == selectedWorldId }
     val characterThreads = sessions.keys.filter { sessionOwners[it] == selectedCharacter.id }
     val activeThreadId = activeSessions[selectedCharacter.id]?.takeIf { it in characterThreads }
         ?: characterThreads.firstOrNull() ?: selectedCharacter.id
+    val activeThreadWorldId = threadWorldSelections[activeThreadId] ?: selectedWorldId
+    val selectedWorld = worlds.firstOrNull { it.id == activeThreadWorldId }
     val messages = sessions[activeThreadId] ?: emptyList()
     val activeInteractionMode = interactionModes[activeThreadId] ?: "沉浸角色扮演"
     var sceneDraft by remember(activeThreadId) { mutableStateOf(sceneNotes[activeThreadId].orEmpty()) }
@@ -228,13 +234,21 @@ private fun HuanJingApp() {
             .putString("memory_summary_counts", JSONObject(memorySummaryCounts).toString()).apply()
     }
 
+    fun setActiveThreadWorld(worldId: String) {
+        threadWorldSelections = threadWorldSelections + (activeThreadId to worldId)
+        selectedWorldId = worldId
+        prefs.edit().putString("thread_world_selections", JSONObject(threadWorldSelections).toString())
+            .putString("selected_world_id", selectedWorldId).apply()
+    }
+
     fun saveWorldProjects(next: List<WorldProject>) {
         worlds = next
-        prefs.edit().putString("world_projects", worldProjectsToJson(next).toString()).apply()
-        if (next.none { it.id == selectedWorldId }) {
-            selectedWorldId = next.firstOrNull()?.id ?: ""
-            prefs.edit().putString("selected_world_id", selectedWorldId).apply()
-        }
+        val validWorldIds = next.map { it.id }.toSet()
+        threadWorldSelections = threadWorldSelections.mapValues { (_, id) -> if (id in validWorldIds) id else "" }
+        if (selectedWorldId !in validWorldIds) selectedWorldId = next.firstOrNull()?.id ?: ""
+        prefs.edit().putString("world_projects", worldProjectsToJson(next).toString())
+            .putString("thread_world_selections", JSONObject(threadWorldSelections).toString())
+            .putString("selected_world_id", selectedWorldId).apply()
     }
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -305,6 +319,11 @@ private fun HuanJingApp() {
                 val importedSessions = data.getJSONObject("sessions")
                 val importedEntries = data.getJSONArray("world_book")
                 val importedWorlds = data.getJSONArray("world_projects")
+                val importedThreadWorldSelections = data.optJSONObject("thread_world_selections") ?: JSONObject().apply {
+                    val threadIds = importedSessions.keys()
+                    val legacyWorldId = data.optString("selected_world_id")
+                    while (threadIds.hasNext()) put(threadIds.next(), legacyWorldId)
+                }
                 val editor = prefs.edit()
                     .putString("characters_v2", charactersToJson(importedCharacters).toString())
                     .putString("sessions", importedSessions.toString())
@@ -314,6 +333,7 @@ private fun HuanJingApp() {
                     .putString("world_book", importedEntries.toString())
                     .putString("world_projects", importedWorlds.toString())
                     .putString("selected_world_id", data.optString("selected_world_id"))
+                    .putString("thread_world_selections", importedThreadWorldSelections.toString())
                     .putString("thread_memories", data.optJSONObject("thread_memories")?.toString() ?: "{}")
                     .putString("memory_summary_counts", data.optJSONObject("memory_summary_counts")?.toString() ?: "{}")
                     .putString("thread_interaction_modes", data.optJSONObject("interaction_modes")?.toString() ?: "{}")
@@ -349,6 +369,9 @@ private fun HuanJingApp() {
                 entries = loadWorldBook(prefs)
                 worlds = loadWorldProjects(prefs)
                 selectedWorldId = prefs.getString("selected_world_id", "") ?: ""
+                threadWorldSelections = loadStringMap(prefs, "thread_world_selections").ifEmpty {
+                    sessions.keys.associateWith { selectedWorldId }
+                }
                 threadMemories = loadStringMap(prefs, "thread_memories")
                 memorySummaryCounts = loadStringMap(prefs, "memory_summary_counts")
                 interactionModes = loadStringMap(prefs, "thread_interaction_modes")
@@ -563,8 +586,10 @@ private fun HuanJingApp() {
                             sessions = sessions + (newId to openingMessages)
                             sessionOwners = sessionOwners + (newId to selectedCharacter.id)
                             sessionTitles = sessionTitles + (newId to "新剧情线 ${characterThreads.size + 1}")
+                            threadWorldSelections = threadWorldSelections + (newId to activeThreadWorldId)
                             activeSessions = activeSessions + (selectedCharacter.id to newId)
-                            prefs.edit().putString("sessions", sessionsToJson(sessions).toString()).apply()
+                            prefs.edit().putString("sessions", sessionsToJson(sessions).toString())
+                                .putString("thread_world_selections", JSONObject(threadWorldSelections).toString()).apply()
                             persistThreadMetadata()
                             draft = ""
                             status = if (opening.isNotEmpty()) "新剧情线已创建，已载入角色开场白" else "已创建独立剧情线"
@@ -577,6 +602,7 @@ private fun HuanJingApp() {
                             memorySummaryCounts = memorySummaryCounts - activeThreadId
                             interactionModes = interactionModes - activeThreadId
                             sceneNotes = sceneNotes - activeThreadId
+                            threadWorldSelections = threadWorldSelections - activeThreadId
                             val remaining = characterThreads.filterNot { it == activeThreadId }
                             activeSessions = activeSessions + (selectedCharacter.id to remaining.first())
                             prefs.edit()
@@ -585,6 +611,7 @@ private fun HuanJingApp() {
                                 .putString("memory_summary_counts", JSONObject(memorySummaryCounts).toString())
                                 .putString("thread_interaction_modes", JSONObject(interactionModes).toString())
                                 .putString("thread_scene_notes", JSONObject(sceneNotes).toString())
+                                .putString("thread_world_selections", JSONObject(threadWorldSelections).toString())
                                 .apply()
                             persistThreadMetadata()
                             status = "已删除当前剧情线及其记忆、场景数据"
@@ -656,14 +683,12 @@ private fun HuanJingApp() {
                             TextButton(onClick = { worldMenu = true }) { Text(selectedWorld?.name ?: "不绑定世界") }
                             DropdownMenu(expanded = worldMenu, onDismissRequest = { worldMenu = false }) {
                                 DropdownMenuItem(text = { Text("不绑定世界") }, onClick = {
-                                    selectedWorldId = ""
-                                    prefs.edit().putString("selected_world_id", "").apply()
+                                    setActiveThreadWorld("")
                                     worldMenu = false
                                 })
                                 worlds.forEach { world ->
                                     DropdownMenuItem(text = { Text(world.name) }, onClick = {
-                                        selectedWorldId = world.id
-                                        prefs.edit().putString("selected_world_id", world.id).apply()
+                                        setActiveThreadWorld(world.id)
                                         worldMenu = false
                                     })
                                 }
@@ -932,12 +957,14 @@ private fun HuanJingApp() {
                                             memorySummaryCounts = memorySummaryCounts - ownedThreads
                                             interactionModes = interactionModes - ownedThreads
                                             sceneNotes = sceneNotes - ownedThreads
+                                            threadWorldSelections = threadWorldSelections - ownedThreads
                                             prefs.edit()
                                                 .putString("sessions", sessionsToJson(sessions).toString())
                                                 .putString("thread_memories", JSONObject(threadMemories).toString())
                                                 .putString("memory_summary_counts", JSONObject(memorySummaryCounts).toString())
                                                 .putString("thread_interaction_modes", JSONObject(interactionModes).toString())
                                                 .putString("thread_scene_notes", JSONObject(sceneNotes).toString())
+                                                .putString("thread_world_selections", JSONObject(threadWorldSelections).toString())
                                                 .apply()
                                             persistThreadMetadata()
                                             saveCharacters(characters.filterNot { it.id == character.id })
@@ -1037,7 +1064,7 @@ private fun HuanJingApp() {
                                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                                         Text(world.name, color = Color.White, fontWeight = FontWeight.Bold)
                                         Spacer(Modifier.weight(1f))
-                                        TextButton(onClick = { selectedWorldId = world.id; prefs.edit().putString("selected_world_id", world.id).apply(); tab = 0 }) { Text("用于对话") }
+                                        TextButton(onClick = { setActiveThreadWorld(world.id); tab = 0 }) { Text("用于当前剧情线") }
                                         TextButton(onClick = { editingWorldProject = world; showWorldProjectEditor = true }) { Text("编辑") }
                                     }
                                     Text(world.genre.ifBlank { "未设置题材" }, color = Color(0xFFB69CFF), fontSize = 12.sp)
@@ -1220,6 +1247,7 @@ private fun HuanJingApp() {
                                     .put("world_book", worldBookToJson(entries))
                                     .put("world_projects", worldProjectsToJson(worlds))
                                     .put("selected_world_id", selectedWorldId)
+                                    .put("thread_world_selections", JSONObject(threadWorldSelections))
                                     .put("thread_memories", JSONObject(threadMemories))
                                     .put("memory_summary_counts", JSONObject(memorySummaryCounts))
                                     .put("interaction_modes", JSONObject(interactionModes))
