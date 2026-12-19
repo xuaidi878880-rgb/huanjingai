@@ -306,6 +306,8 @@ private fun HuanJingApp() {
                 context.contentResolver.openOutputStream(uri)?.use { output -> source.inputStream().use { it.copyTo(output) } }
                     ?: error("无法写入备份文件")
                 status = "完整备份已导出，包含可读取的图片资源（未包含 API Key）"
+                source.delete()
+                pendingBackupFile = null
             } catch (e: Exception) {
                 status = "备份导出失败：" + (e.message ?: "写入失败")
             }
@@ -1284,8 +1286,12 @@ private fun HuanJingApp() {
                                         .put("maxTokens", maxTokensText.toIntOrNull() ?: 1200)
                                         .put("contextLimit", contextLimitText.toIntOrNull() ?: 24)
                                         .put("autoMemoryEnabled", autoMemoryEnabled)))
-                            pendingBackupFile = createHuanjingBackup(context, backupRoot)
-                            backupExportLauncher.launch("huanjingai_backup.hjbackup.zip")
+                            try {
+                                pendingBackupFile = createHuanjingBackup(context, backupRoot)
+                                backupExportLauncher.launch("huanjingai_backup.hjbackup.zip")
+                            } catch (e: Exception) {
+                                status = "备份准备失败：" + (e.message ?: "请检查图片文件是否仍可访问")
+                            }
                         }, modifier = Modifier.weight(1f)) { Text("导出完整备份") }
                         OutlinedButton(onClick = {
                             backupImportLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/json", "text/json", "text/plain", "application/octet-stream"))
