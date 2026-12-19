@@ -768,6 +768,7 @@ private fun HuanJingApp() {
                     Text("支持完整角色设定、关系动机、表达风格、开场白及 V2 角色卡导入导出。已内置示例角色：灵儿。", color = Color.Gray, fontSize = 12.sp)
                     Spacer(Modifier.height(10.dp))
                     var characterQuery by remember { mutableStateOf("") }
+                    var selectedCharacterTag by remember { mutableStateOf("全部") }
                     OutlinedTextField(
                         value = characterQuery,
                         onValueChange = { characterQuery = it },
@@ -776,12 +777,24 @@ private fun HuanJingApp() {
                         label = { Text("搜索角色名称、简介或标签") },
                         placeholder = { Text("输入角色名或标签") }
                     )
+                    val characterTags = listOf("全部") + characters.flatMap { it.tags }.distinct().sorted()
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
+                        items(characterTags) { tag ->
+                            FilterChip(
+                                selected = selectedCharacterTag == tag,
+                                onClick = { selectedCharacterTag = tag },
+                                label = { Text(tag) }
+                            )
+                        }
+                    }
                     val filteredCharacters = characters.filter { character ->
                         val query = characterQuery.trim()
-                        query.isEmpty() || character.name.contains(query, ignoreCase = true) ||
+                        val matchesQuery = query.isEmpty() || character.name.contains(query, ignoreCase = true) ||
                             character.description.contains(query, ignoreCase = true) ||
                             character.personality.contains(query, ignoreCase = true) ||
                             character.tags.any { it.contains(query, ignoreCase = true) }
+                        val matchesTag = selectedCharacterTag == "全部" || character.tags.any { it.equals(selectedCharacterTag, ignoreCase = true) }
+                        matchesQuery && matchesTag
                     }
                     Text("显示 ${filteredCharacters.size} / ${characters.size} 个角色", color = Color.Gray, fontSize = 11.sp)
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
