@@ -113,6 +113,8 @@ private fun HuanJingApp() {
     var showWorldProjectEditor by remember { mutableStateOf(false) }
     var editingWorldProject by remember { mutableStateOf<WorldProject?>(null) }
     var pendingExport by remember { mutableStateOf("") }
+    var showThreadMemoryDialog by remember { mutableStateOf(false) }
+    var threadMemoryDraft by remember { mutableStateOf("") }
 
     val selectedCharacter = characters.firstOrNull { it.id == selectedId } ?: characters.first()
     val selectedWorld = worlds.firstOrNull { it.id == selectedWorldId }
@@ -143,6 +145,13 @@ private fun HuanJingApp() {
     fun saveThreadMemory(threadId: String, memory: String, messageCount: Int) {
         threadMemories = threadMemories + (threadId to memory)
         memorySummaryCounts = memorySummaryCounts + (threadId to messageCount.toString())
+        prefs.edit().putString("thread_memories", JSONObject(threadMemories).toString())
+            .putString("memory_summary_counts", JSONObject(memorySummaryCounts).toString()).apply()
+    }
+
+    fun clearThreadMemory(threadId: String) {
+        threadMemories = threadMemories - threadId
+        memorySummaryCounts = memorySummaryCounts - threadId
         prefs.edit().putString("thread_memories", JSONObject(threadMemories).toString())
             .putString("memory_summary_counts", JSONObject(memorySummaryCounts).toString()).apply()
     }
@@ -399,6 +408,50 @@ private fun HuanJingApp() {
                                 }
                             }
                         }
+                    }
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text(
+                            if (threadMemories[activeThreadId].isNullOrBlank()) "剧情记忆：尚未生成" else "剧情记忆：已整理 ${memorySummaryCounts[activeThreadId] ?: "0"} 条消息",
+                            color = Color.Gray, fontSize = 11.sp, modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = {
+                            threadMemoryDraft = threadMemories[activeThreadId].orEmpty()
+                            showThreadMemoryDialog = true
+                        }) { Text("查看 / 编辑记忆") }
+                    }
+                    if (showThreadMemoryDialog) {
+                        AlertDialog(
+                            onDismissRequest = { showThreadMemoryDialog = false },
+                            title = { Text("当前剧情线记忆") },
+                            text = {
+                                OutlinedTextField(
+                                    value = threadMemoryDraft,
+                                    onValueChange = { threadMemoryDraft = it },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    minLines = 6,
+                                    maxLines = 12,
+                                    label = { Text("可手动修正 AI 整理的记忆") }
+                                )
+                            },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    saveThreadMemory(activeThreadId, threadMemoryDraft.trim(), sessions[activeThreadId]?.size ?: 0)
+                                    showThreadMemoryDialog = false
+                                    status = "剧情记忆已保存"
+                                }) { Text("保存") }
+                            },
+                            dismissButton = {
+                                Row {
+                                    TextButton(onClick = {
+                                        clearThreadMemory(activeThreadId)
+                                        threadMemoryDraft = ""
+                                        showThreadMemoryDialog = false
+                                        status = "当前剧情线记忆已清空"
+                                    }) { Text("清空记忆") }
+                                    TextButton(onClick = { showThreadMemoryDialog = false }) { Text("取消") }
+                                }
+                            }
+                        )
                     }
                     LazyColumn(
                         modifier = Modifier.weight(1f).fillMaxWidth(),
