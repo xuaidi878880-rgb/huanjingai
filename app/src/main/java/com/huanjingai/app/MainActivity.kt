@@ -10,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -726,8 +727,12 @@ private fun HuanJingApp() {
                                     CharacterAvatar(selectedCharacter.avatarUri, 34)
                                     Spacer(Modifier.width(7.dp))
                                 }
+                                var messageMenuExpanded by remember(activeThreadId, index) { mutableStateOf(false) }
                                 Card(
-                                    modifier = Modifier.fillMaxWidth(0.88f),
+                                    modifier = Modifier.fillMaxWidth(0.88f).combinedClickable(
+                                        onClick = {},
+                                        onLongClick = { messageMenuExpanded = true }
+                                    ),
                                     colors = CardDefaults.cardColors(
                                         containerColor = if (isUser) Color(0xFF514078) else Color(0xFF252535)
                                     )
@@ -760,6 +765,50 @@ private fun HuanJingApp() {
                                                 saveSessions(sessions + (activeThreadId to messages.take(index)))
                                                 status = "已删除此条消息及后续内容"
                                             }) { Text("删除后续") }
+                                        }
+                                        DropdownMenu(
+                                            expanded = messageMenuExpanded,
+                                            onDismissRequest = { messageMenuExpanded = false }
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text("复制消息") },
+                                                onClick = {
+                                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("message", message.content))
+                                                    messageMenuExpanded = false
+                                                    status = "消息已复制"
+                                                }
+                                            )
+                                            if (isUser) {
+                                                DropdownMenuItem(
+                                                    text = { Text("编辑并从此处继续") },
+                                                    enabled = !busy,
+                                                    onClick = {
+                                                        draft = message.content
+                                                        saveSessions(sessions + (activeThreadId to messages.take(index)))
+                                                        messageMenuExpanded = false
+                                                        status = "已载入编辑；修改后重新发送即可"
+                                                    }
+                                                )
+                                            } else {
+                                                DropdownMenuItem(
+                                                    text = { Text("重新生成回复") },
+                                                    enabled = !busy,
+                                                    onClick = {
+                                                        messageMenuExpanded = false
+                                                        regenerate(index)
+                                                    }
+                                                )
+                                            }
+                                            DropdownMenuItem(
+                                                text = { Text("删除此条及后续内容") },
+                                                enabled = !busy,
+                                                onClick = {
+                                                    saveSessions(sessions + (activeThreadId to messages.take(index)))
+                                                    messageMenuExpanded = false
+                                                    status = "已删除此条消息及后续内容"
+                                                }
+                                            )
                                         }
                                     }
                                 }
