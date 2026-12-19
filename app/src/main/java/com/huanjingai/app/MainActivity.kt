@@ -211,8 +211,19 @@ private fun HuanJingApp() {
         prefs.edit().putString("sessions", sessionsToJson(next).toString()).apply()
     }
     fun saveCharacters(next: List<CharacterCard>) {
+        val existingIds = characters.map { it.id }.toSet()
+        val addedCards = next.filterNot { it.id in existingIds }
         characters = next
         prefs.edit().putString("characters_v2", charactersToJson(next).toString()).apply()
+        if (addedCards.isNotEmpty()) {
+            sessions = sessions + addedCards.associate { it.id to emptyList<ChatMessage>() }
+            sessionOwners = sessionOwners + addedCards.associate { it.id to it.id }
+            activeSessions = activeSessions + addedCards.associate { it.id to it.id }
+            threadWorldSelections = threadWorldSelections + addedCards.associate { it.id to "" }
+            prefs.edit().putString("sessions", sessionsToJson(sessions).toString())
+                .putString("thread_world_selections", JSONObject(threadWorldSelections).toString()).apply()
+            persistThreadMetadata()
+        }
         if (next.none { it.id == selectedId }) selectedId = next.first().id
     }
     fun saveEntries(next: List<WorldEntry>) {
