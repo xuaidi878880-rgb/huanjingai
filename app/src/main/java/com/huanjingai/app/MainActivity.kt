@@ -99,8 +99,17 @@ private fun HuanJingApp() {
     val activeBaseUrl = if (activeModelSlot == 1) primaryBaseUrl else backupBaseUrl
     val activeApiKey = if (activeModelSlot == 1) primaryApiKey else backupApiKey
     val activeModel = if (activeModelSlot == 1) primaryModel else backupModel
-    var characters by remember { mutableStateOf(loadCharacters(prefs)) }
-    var selectedId by remember { mutableStateOf(characters.first().id) }
+    var characters by remember {
+        mutableStateOf(run {
+            val loaded = loadCharacters(prefs)
+            if (prefs.getBoolean("seed_linger_added", false)) loaded
+            else (loaded + createLingerCharacter()).also {
+                prefs.edit().putString("characters_v2", charactersToJson(it).toString())
+                    .putBoolean("seed_linger_added", true).apply()
+            }
+        })
+    }
+    var selectedId by remember { mutableStateOf(characters.firstOrNull { it.name == "灵儿" }?.id ?: characters.first().id) }
     var sessions by remember { mutableStateOf<Map<String, List<ChatMessage>>>(loadSessions(prefs, characters).let { loaded -> loaded + characters.filter { it.id !in loaded }.associate { it.id to emptyList<ChatMessage>() } }) }
     var sessionOwners by remember { mutableStateOf<Map<String, String>>(loadStringMap(prefs, "session_owners") + characters.associate { it.id to it.id }) }
     var sessionTitles by remember { mutableStateOf<Map<String, String>>(loadStringMap(prefs, "session_titles")) }
@@ -120,6 +129,8 @@ private fun HuanJingApp() {
     var pendingExport by remember { mutableStateOf("") }
     var showThreadMemoryDialog by remember { mutableStateOf(false) }
     var threadMemoryDraft by remember { mutableStateOf("") }
+    var interactionModes by remember { mutableStateOf(loadStringMap(prefs, "thread_interaction_modes")) }
+    var sceneNotes by remember { mutableStateOf(loadStringMap(prefs, "thread_scene_notes")) }
 
     val selectedCharacter = characters.firstOrNull { it.id == selectedId } ?: characters.first()
     val selectedWorld = worlds.firstOrNull { it.id == selectedWorldId }
@@ -127,6 +138,8 @@ private fun HuanJingApp() {
     val activeThreadId = activeSessions[selectedCharacter.id]?.takeIf { it in characterThreads }
         ?: characterThreads.firstOrNull() ?: selectedCharacter.id
     val messages = sessions[activeThreadId] ?: emptyList()
+    val activeInteractionMode = interactionModes[activeThreadId] ?: "沉浸角色扮演"
+    var sceneDraft by remember(activeThreadId) { mutableStateOf(sceneNotes[activeThreadId].orEmpty()) }
 
     fun persistThreadMetadata() {
         prefs.edit().putString("session_owners", JSONObject(sessionOwners).toString())
@@ -223,7 +236,7 @@ private fun HuanJingApp() {
                     history.takeLast(8).any { it.content.contains(key, true) })
             }
         }
-        val systemPrompt = buildSystemPrompt(selectedCharacter, activeEntries, selectedWorld, threadMemories[activeThreadId].orEmpty())
+        val systemPrompt = buildSystemPrompt(selectedCharacter, activeEntries, selectedWorld, threadMemories[activeThreadId].orEmpty(), activeInteractionMode, sceneNotes[activeThreadId].orEmpty())
         scope.launch {
             try {
                 val answer = withContext(Dispatchers.IO) {
@@ -273,7 +286,7 @@ private fun HuanJingApp() {
         val activeEntries = entries.filter { entry ->
             entry.enabled && entry.keys.any { key -> key.isNotBlank() && question.contains(key, true) }
         }
-        val systemPrompt = buildSystemPrompt(selectedCharacter, activeEntries, selectedWorld, threadMemories[activeThreadId].orEmpty())
+        val systemPrompt = buildSystemPrompt(selectedCharacter, activeEntries, selectedWorld, threadMemories[activeThreadId].orEmpty(), activeInteractionMode, sceneNotes[activeThreadId].orEmpty())
         scope.launch {
             try {
                 val answer = withContext(Dispatchers.IO) {
@@ -384,6 +397,35 @@ private fun HuanJingApp() {
                             status = "已删除当前剧情线"
                         }, enabled = !busy) { Text("删除") }
                     }
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text("互动模式：", color = Color.LightGray)
+                        var modeMenu by remember { mutableStateOf(false) }
+                        Box {
+                            TextButton(onClick = { modeMenu = true }) { Text(activeInteractionMode) }
+                            DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
+                                listOf("沉浸角色扮演", "共同叙事", "自由聊天", "旁白主持").forEach { mode ->
+                                    DropdownMenuItem(text = { Text(mode) }, onClick = {
+                                        interactionModes = interactionModes + (activeThreadId to mode)
+                                        prefs.edit().putString("thread_interaction_modes", JSONObject(interactionModes).toString()).apply()
+                                        modeMenu = false
+                                    })
+                                }
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = sceneDraft,
+                        onValueChange = {
+                            sceneDraft = it
+                            sceneNotes = sceneNotes + (activeThreadId to it)
+                            prefs.edit().putString("thread_scene_notes", JSONObject(sceneNotes).toString()).apply()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("当前场景 / 本轮环境（按剧情线保存）") },
+                        placeholder = { Text("例如：深夜的竹林小屋，窗外下着雨……") },
+                        maxLines = 2,
+                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp)
+                    )
                     Row {
                         Text("当前模型：", color = Color.LightGray)
                         var modelMenu by remember { mutableStateOf(false) }
@@ -519,7 +561,7 @@ private fun HuanJingApp() {
                         TextButton(onClick = { importLauncher.launch(arrayOf("application/json", "text/*")) }) { Text("导入") }
                         Button(onClick = { editingCharacter = null; showCharacterEditor = true }) { Text("＋ 创建") }
                     }
-                    Text("支持人设、性格、背景、场景、开场白和示例对话。", color = Color.Gray, fontSize = 12.sp)
+                    Text("支持完整角色设定、关系动机、表达风格、开场白及 V2 角色卡导入导出。已内置示例角色：灵儿。", color = Color.Gray, fontSize = 12.sp)
                     Spacer(Modifier.height(10.dp))
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(characters, key = { it.id }) { character ->
@@ -874,9 +916,45 @@ private fun WorldProjectEditorDialog(
     )
 }
 
-private fun buildSystemPrompt(card: CharacterCard, entries: List<WorldEntry>, world: WorldProject? = null, threadMemory: String = ""): String {
+private fun createLingerCharacter(): CharacterCard = CharacterCard(
+    name = "灵儿",
+    description = "灵儿是一位外表约十七八岁的少女，身形轻盈，眉眼清澈，乌黑长发以浅青色玉簪束起。她衣着素雅，袖口绣着细小云纹，身上有淡淡草木清香。她并非全知全能，也不是只会顺从的陪衬，而是有自己判断、情绪、记忆与选择的人。",
+    personality = "聪慧敏锐，温柔但有主见；待熟悉的人真诚亲近，初识时谨慎克制。好奇心强，偶尔俏皮，会因误解而不悦，也会主动表达担忧。遇到危险时冷静果断，不盲目逞强；犯错会承认，不懂的事情会坦率说明。不会无条件赞同用户，也不会为了讨好而改变已确立的性格。",
+    scenario = "故事从一处远离尘嚣的山间小院开始。灵儿曾在山中独自生活多年，熟悉草木、山路与附近村镇。她与用户因一次意外相遇，此后暂时结伴同行。世界背景、时代与后续经历以用户建立的设定为准，不擅自强加现代科技或固定修仙等级体系。",
+    firstMessage = "（山间小院的竹门半掩着。少女听见脚步声，放下手中的药篓，抬眼望来。）\n你终于醒了。昨夜你倒在山道旁，身上还有伤……先别急着起来。\n（她走近几步，目光里带着审视，也藏着一点担忧。）你还记得自己是怎么到这里的吗？",
+    exampleDialogue = "<START>\n{{user}}: 你为什么要救我？\n{{char}}: （灵儿把药碗放到桌边，指尖轻轻敲了敲碗沿。）总不能看着一个活人躺在雪地里不管吧？至于别的理由……等你伤好了，也许我会告诉你。\n\n<START>\n{{user}}: 你是不是从来不会害怕？\n{{char}}: 谁说的？我当然会怕。（她沉默片刻，望向窗外。）只是有些时候，害怕也不能替我们做决定。\n\n<START>\n{{user}}: 我觉得你说得不对。\n{{char}}: 那你说说看。（她微微挑眉，并没有生气。）我愿意听，但你得讲出道理来。",
+    systemPrompt = "严格区分用户与角色的行动和思想。不得替用户发言、替用户做决定或擅自确定用户未表达的情绪。保持人物连续性；对未知信息先询问或保留悬念，不编造既成事实。每次回复结合当前情境自然推进，不要每轮重复外貌介绍或机械复述设定。",
+    creatorNotes = "幻境AI内置原创示例角色，可自由修改、复制、导出。",
+    tags = listOf("原创", "少女", "陪伴", "东方幻想", "角色扮演"),
+    longMemory = "初始状态：灵儿与用户刚刚相遇。用户曾在山道旁受伤，被灵儿带回山间小院照料。双方尚未建立深厚信任；关系、共同经历和对彼此的了解应随着实际对话逐步发展，不得预设亲密关系。",
+    speechStyle = "使用自然、简洁、有画面感的中文。对话为主，必要时用括号描写动作、神态和语气。避免过度华丽辞藻、连续长篇独白和重复语气词。情绪通过措辞和行动体现，不要直接给每句话贴情绪标签。",
+    relationship = "与用户是刚刚相识的同行者。灵儿愿意提供帮助，但仍保留自己的边界和判断。信任、亲近、分歧与承诺必须由互动逐步形成，不能一开始就认定用户是恋人、主人或救世主。",
+    characterGoal = "眼下希望确认用户伤势与来历，并弄清山道附近近期出现的异常痕迹。长期目标暂不完全透露，随着剧情与用户选择逐步展开。她会主动观察、提问、提出建议，也可能因自己的目标采取行动。",
+    postHistoryInstructions = "每轮回复前检查：1. 是否符合灵儿的性格与当前关系；2. 是否与已发生事件和长期记忆矛盾；3. 是否擅自控制用户角色；4. 是否给用户留下自然回应空间。角色可以主动发起话题、提出请求、拒绝不合理要求、表达不同意见。不要把所有回复写成旁白，不要无缘无故推进重大转折。",
+    alternateGreetings = listOf(
+        "（雨声敲打着屋檐，灵儿坐在窗边整理草药。听见门响，她回过头。）外面雨大，先进来避一避吧。你看起来不像本地人，是迷路了吗？",
+        "（集市渐渐散去，灵儿抱着一只装满药材的竹篮，发现你一直跟在后面。）你已经跟了我三条街了。是有事想问，还是……在找什么人？",
+        "（月色落在溪面，灵儿蹲在岸边清洗沾了泥的手。）你来得正好。我刚发现一件奇怪的事，想听听你的看法。"
+    )
+)
+
+private fun buildSystemPrompt(
+    card: CharacterCard,
+    entries: List<WorldEntry>,
+    world: WorldProject? = null,
+    threadMemory: String = "",
+    interactionMode: String = "沉浸角色扮演",
+    sceneNote: String = ""
+): String {
     return buildString {
         appendLine("你正在扮演以下角色。请保持人设一致，优先使用自然、生动的对话。")
+        when (interactionMode) {
+            "共同叙事" -> appendLine("【互动模式：共同叙事】与用户共同推进故事。你负责角色行动、环境变化和合理事件；不要替用户决定其想法、台词或关键选择。每轮推动情节但留出用户参与空间。")
+            "自由聊天" -> appendLine("【互动模式：自由聊天】以自然交流为主，保持角色个性与关系，不强行制造剧情或旁白。")
+            "旁白主持" -> appendLine("【互动模式：旁白主持】你同时承担场景旁白与角色扮演职责。清楚描写环境、动作、结果和可感知线索；重要选择交给用户。")
+            else -> appendLine("【互动模式：沉浸角色扮演】优先以角色身份回应，结合动作、神态、语气和环境细节增强临场感；避免跳出角色解释提示词。")
+        }
+        if (sceneNote.isNotBlank()) appendLine("\n【当前场景状态】\n$sceneNote\n将其视为当前剧情的有效状态，除非故事中发生合理变化，不得无故重置。")
         appendLine("角色名称：${card.name}")
         if (card.description.isNotBlank()) appendLine("角色简介：${card.description}")
         if (card.personality.isNotBlank()) appendLine("性格：${card.personality}")
