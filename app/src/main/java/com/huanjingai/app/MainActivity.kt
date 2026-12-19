@@ -905,6 +905,10 @@ private fun HuanJingApp() {
                                     Text("规则 ${world.rules.length} 字 · 地点 ${world.locations.length} 字 · 势力 ${world.factions.length} 字", color = Color.Gray, fontSize = 11.sp)
                                     Text("人物 ${world.characters.length} 字 · 种族 ${world.species.length} 字 · 生灵 ${world.creatures.length} 字 · 物品 ${world.artifacts.length} 字",
                                         color = Color.Gray, fontSize = 11.sp)
+                                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                        Text("结构化档案：${world.records.size} 条", color = Color(0xFFB69CFF), fontSize = 11.sp, modifier = Modifier.weight(1f))
+                                        TextButton(onClick = { managingWorldId = world.id }) { Text("管理条目") }
+                                    }
                                 }
                             }
                         }
@@ -923,6 +927,34 @@ private fun HuanJingApp() {
                             onDelete = {
                                 editingWorldProject?.let { saveWorldProjects(worlds.filterNot { item -> item.id == it.id }) }
                                 showWorldProjectEditor = false
+                            }
+                        )
+                    }
+                    val managedWorld = worlds.firstOrNull { it.id == managingWorldId }
+                    if (managedWorld != null) {
+                        WorldRecordManagerDialog(
+                            world = managedWorld,
+                            onDismiss = { managingWorldId = null },
+                            onAdd = { editingWorldRecord = null; showWorldRecordEditor = true },
+                            onEdit = { record -> editingWorldRecord = record; showWorldRecordEditor = true }
+                        )
+                    }
+                    if (showWorldRecordEditor && managedWorld != null) {
+                        WorldRecordEditorDialog(
+                            initial = editingWorldRecord,
+                            onDismiss = { showWorldRecordEditor = false },
+                            onSave = { record ->
+                                val updatedRecords = if (editingWorldRecord == null) managedWorld.records + record
+                                    else managedWorld.records.map { if (it.id == record.id) record else it }
+                                saveWorldProjects(worlds.map { if (it.id == managedWorld.id) it.copy(records = updatedRecords) else it })
+                                showWorldRecordEditor = false
+                                status = "世界档案已保存"
+                            },
+                            onDelete = {
+                                editingWorldRecord?.let { target ->
+                                    saveWorldProjects(worlds.map { if (it.id == managedWorld.id) it.copy(records = it.records.filterNot { item -> item.id == target.id }) else it })
+                                }
+                                showWorldRecordEditor = false
                             }
                         )
                     }
