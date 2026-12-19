@@ -81,6 +81,9 @@ private fun HuanJingApp() {
     var characters by remember { mutableStateOf(loadCharacters(prefs)) }
     var selectedId by remember { mutableStateOf(characters.first().id) }
     var sessions by remember { mutableStateOf(loadSessions(prefs, characters)) }
+    var sessionOwners by remember { mutableStateOf(loadStringMap(prefs, "session_owners").ifEmpty { loadSessions(prefs, characters).keys.associateWith { it } }) }
+    var sessionTitles by remember { mutableStateOf(loadStringMap(prefs, "session_titles")) }
+    var activeSessions by remember { mutableStateOf(loadStringMap(prefs, "active_sessions")) }
     var entries by remember { mutableStateOf(loadWorldBook(prefs)) }
     var worlds by remember { mutableStateOf(loadWorldProjects(prefs)) }
     var selectedWorldId by remember { mutableStateOf(prefs.getString("selected_world_id", "") ?: "") }
@@ -97,7 +100,16 @@ private fun HuanJingApp() {
 
     val selectedCharacter = characters.firstOrNull { it.id == selectedId } ?: characters.first()
     val selectedWorld = worlds.firstOrNull { it.id == selectedWorldId }
-    val messages = sessions[selectedCharacter.id] ?: emptyList()
+    val characterThreads = sessions.keys.filter { sessionOwners[it] == selectedCharacter.id }
+    val activeThreadId = activeSessions[selectedCharacter.id]?.takeIf { it in characterThreads }
+        ?: characterThreads.firstOrNull() ?: selectedCharacter.id
+    val messages = sessions[activeThreadId] ?: emptyList()
+
+    fun persistThreadMetadata() {
+        prefs.edit().putString("session_owners", JSONObject(sessionOwners).toString())
+            .putString("session_titles", JSONObject(sessionTitles).toString())
+            .putString("active_sessions", JSONObject(activeSessions).toString()).apply()
+    }
 
     fun saveSessions(next: Map<String, List<ChatMessage>>) {
         sessions = next
@@ -160,7 +172,7 @@ private fun HuanJingApp() {
             return
         }
         val history = messages + ChatMessage("user", question)
-        saveSessions(sessions + (selectedCharacter.id to history))
+        saveSessions(sessions + (activeThreadId to history))
         draft = ""
         busy = true
         status = "正在连接 AI…"
@@ -176,8 +188,8 @@ private fun HuanJingApp() {
                 val answer = withContext(Dispatchers.IO) {
                     requestAI(baseUrl, apiKey, model, systemPrompt, history)
                 }
-                val latest = sessions[selectedCharacter.id] ?: history
-                saveSessions(sessions + (selectedCharacter.id to (latest + ChatMessage("assistant", answer))))
+                val latest = sessions[activeThreadId] ?: history
+                saveSessions(sessions + (activeThreadId to (latest + ChatMessage("assistant", answer))))
                 status = if (activeEntries.isEmpty()) "回复完成" else "回复完成 · 已触发 ${activeEntries.size} 条世界书"
             } catch (e: Exception) {
                 status = "请求失败：" + (e.message ?: "未知错误")
@@ -195,7 +207,7 @@ private fun HuanJingApp() {
             return
         }
         val history = messages.take(messageIndex)
-        saveSessions(sessions + (selectedCharacter.id to history))
+        saveSessions(sessions + (activeThreadId to history))
         busy = true
         status = "正在重新生成回复…"
         val question = history.lastOrNull { it.role == "user" }?.content.orEmpty()
@@ -208,8 +220,8 @@ private fun HuanJingApp() {
                 val answer = withContext(Dispatchers.IO) {
                     requestAI(baseUrl, apiKey, model, systemPrompt, history)
                 }
-                val latest = sessions[selectedCharacter.id] ?: history
-                saveSessions(sessions + (selectedCharacter.id to (latest + ChatMessage("assistant", answer))))
+                val latest = sessions[activeThreadId] ?: history
+                saveSessions(sessions + (activeThreadId to (latest + ChatMessage("assistant", answer))))
                 status = "已重新生成回复"
             } catch (e: Exception) {
                 status = "重新生成失败：" + (e.message ?: "未知错误")
@@ -269,9 +281,47 @@ private fun HuanJingApp() {
                         }
                         Spacer(Modifier.weight(1f))
                         TextButton(onClick = {
-                            saveSessions(sessions + (selectedCharacter.id to emptyList()))
+                            saveSessions(sessions + (activeThreadId to emptyList()))
                             status = "当前角色的对话已清空"
                         }) { Text("清空") }
+                    }
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        var threadMenu by remember { mutableStateOf(false) }
+                        Text("剧情线：", color = Color.LightGray)
+                        Box {
+                            TextButton(onClick = { threadMenu = true }) { Text(sessionTitles[activeThreadId] ?: "默认对话") }
+                            DropdownMenu(expanded = threadMenu, onDismissRequest = { threadMenu = false }) {
+                                characterThreads.forEach { threadId ->
+                                    DropdownMenuItem(text = { Text(sessionTitles[threadId] ?: "默认对话") }, onClick = {
+                                        activeSessions = activeSessions + (selectedCharacter.id to threadId)
+                                        persistThreadMetadata()
+                                        threadMenu = false
+                                    })
+                                }
+                            }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = {
+                            val newId = UUID.randomUUID().toString()
+                            sessions = sessions + (newId to emptyList())
+                            sessionOwners = sessionOwners + (newId to selectedCharacter.id)
+                            sessionTitles = sessionTitles + (newId to "新剧情线 ${characterThreads.size + 1}")
+                            activeSessions = activeSessions + (selectedCharacter.id to newId)
+                            prefs.edit().putString("sessions", sessionsToJson(sessions).toString()).apply()
+                            persistThreadMetadata()
+                            draft = ""
+                            status = "已创建独立剧情线"
+                        }, enabled = !busy) { Text("＋ 新建") }
+                        if (characterThreads.size > 1) TextButton(onClick = {
+                            sessions = sessions - activeThreadId
+                            sessionOwners = sessionOwners - activeThreadId
+                            sessionTitles = sessionTitles - activeThreadId
+                            val remaining = characterThreads.filterNot { it == activeThreadId }
+                            activeSessions = activeSessions + (selectedCharacter.id to remaining.first())
+                            prefs.edit().putString("sessions", sessionsToJson(sessions).toString()).apply()
+                            persistThreadMetadata()
+                            status = "已删除当前剧情线"
+                        }, enabled = !busy) { Text("删除") }
                     }
                     Row {
                         Text("当前世界：", color = Color.LightGray)
@@ -319,14 +369,14 @@ private fun HuanJingApp() {
                                         if (message.role == "user") {
                                             TextButton(enabled = !busy, onClick = {
                                                 draft = message.content
-                                                saveSessions(sessions + (selectedCharacter.id to messages.take(index)))
+                                                saveSessions(sessions + (activeThreadId to messages.take(index)))
                                                 status = "已载入编辑；修改后重新发送即可"
                                             }) { Text("编辑") }
                                         } else {
                                             TextButton(enabled = !busy, onClick = { regenerate(index) }) { Text("重新生成") }
                                         }
                                         TextButton(enabled = !busy, onClick = {
-                                            saveSessions(sessions + (selectedCharacter.id to messages.take(index)))
+                                            saveSessions(sessions + (activeThreadId to messages.take(index)))
                                             status = "已删除此条消息及后续内容"
                                         }) { Text("从此处删除") }
                                     }
@@ -503,7 +553,7 @@ private fun HuanJingApp() {
                     }, modifier = Modifier.fillMaxWidth()) { Text("保存设置") }
                     Text(status, color = Color.Gray, fontSize = 12.sp)
                     Text("API Key 保存在本机应用配置中。请勿分享包含密钥的应用数据。", color = Color.Gray, fontSize = 12.sp)
-                    Text("幻境AI 0.3.2 · 角色互动与世界构建", color = Color.Gray, fontSize = 12.sp)
+                    Text("幻境AI 0.3.4 · 多剧情线与世界构建", color = Color.Gray, fontSize = 12.sp)
                 }
             }
         }
@@ -795,6 +845,11 @@ private fun sessionsToJson(sessions: Map<String, List<ChatMessage>>): JSONObject
         put(id, JSONArray().apply { list.forEach { put(JSONObject().put("role", it.role).put("content", it.content)) } })
     }
 }
+
+private fun loadStringMap(prefs: android.content.SharedPreferences, key: String): Map<String, String> = try {
+    val obj = JSONObject(prefs.getString(key, "{}") ?: "{}")
+    buildMap { val keys = obj.keys(); while (keys.hasNext()) { val item = keys.next(); put(item, obj.optString(item)) } }
+} catch (_: Exception) { emptyMap() }
 
 private fun loadSessions(prefs: android.content.SharedPreferences, cards: List<CharacterCard>): Map<String, List<ChatMessage>> {
     return try {
