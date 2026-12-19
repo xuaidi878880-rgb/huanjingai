@@ -127,6 +127,7 @@ private fun HuanJingApp() {
     var showWorldProjectEditor by remember { mutableStateOf(false) }
     var editingWorldProject by remember { mutableStateOf<WorldProject?>(null) }
     var pendingExport by remember { mutableStateOf("") }
+    var pendingChatExport by remember { mutableStateOf("") }
     var showThreadMemoryDialog by remember { mutableStateOf(false) }
     var threadMemoryDraft by remember { mutableStateOf("") }
     var interactionModes by remember { mutableStateOf(loadStringMap(prefs, "thread_interaction_modes")) }
@@ -209,6 +210,18 @@ private fun HuanJingApp() {
                 status = "角色卡 JSON 已导出"
             } catch (e: Exception) {
                 status = "导出失败：${e.message ?: "写入失败"}"
+            }
+        }
+    }
+
+    val chatExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(pendingChatExport) }
+                    ?: error("无法写入文件")
+                status = "当前剧情线已导出为 TXT"
+            } catch (e: Exception) {
+                status = "对话导出失败：" + (e.message ?: "写入失败")
             }
         }
     }
@@ -353,8 +366,22 @@ private fun HuanJingApp() {
                         }
                         Spacer(Modifier.weight(1f))
                         TextButton(onClick = {
+                            pendingChatExport = buildString {
+                                appendLine("角色：" + selectedCharacter.name)
+                                appendLine("剧情线：" + (sessionTitles[activeThreadId] ?: "默认对话"))
+                                appendLine("导出时间：" + java.time.LocalDateTime.now())
+                                appendLine("----------------------------------------")
+                                messages.forEach { message ->
+                                    appendLine(if (message.role == "user") "用户：" else "角色：" + selectedCharacter.name)
+                                    appendLine(message.content)
+                                    appendLine()
+                                }
+                            }
+                            chatExportLauncher.launch(selectedCharacter.name + "_对话.txt")
+                        }, enabled = messages.isNotEmpty()) { Text("导出") }
+                        TextButton(onClick = {
                             saveSessions(sessions + (activeThreadId to emptyList()))
-                            status = "当前角色的对话已清空"
+                            status = "当前剧情线的对话已清空"
                         }) { Text("清空") }
                     }
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -574,6 +601,12 @@ private fun HuanJingApp() {
                                             pendingExport = exportCharacterCard(character, entries)
                                             exportLauncher.launch("${character.name}.json")
                                         }) { Text("导出") }
+                                        TextButton(onClick = {
+                                            val copy = character.copy(id = UUID.randomUUID().toString(), name = character.name + "（副本）")
+                                            saveCharacters(characters + copy)
+                                            selectedId = copy.id
+                                            status = "已复制角色卡：" + copy.name
+                                        }) { Text("复制") }
                                         TextButton(onClick = { editingCharacter = character; showCharacterEditor = true }) { Text("编辑") }
                                     }
                                     Text(character.description.ifBlank { character.personality.ifBlank { "尚未填写角色简介" } },
@@ -581,8 +614,25 @@ private fun HuanJingApp() {
                                     Row {
                                         TextButton(onClick = { selectedId = character.id; tab = 0 }) { Text("开始对话") }
                                         if (characters.size > 1) TextButton(onClick = {
+                                            val ownedThreads = sessions.keys.filter { sessionOwners[it] == character.id }.toSet()
+                                            sessions = sessions - ownedThreads
+                                            sessionOwners = sessionOwners - ownedThreads
+                                            sessionTitles = sessionTitles - ownedThreads
+                                            activeSessions = activeSessions - character.id
+                                            threadMemories = threadMemories - ownedThreads
+                                            memorySummaryCounts = memorySummaryCounts - ownedThreads
+                                            interactionModes = interactionModes - ownedThreads
+                                            sceneNotes = sceneNotes - ownedThreads
+                                            prefs.edit()
+                                                .putString("sessions", sessionsToJson(sessions).toString())
+                                                .putString("thread_memories", JSONObject(threadMemories).toString())
+                                                .putString("memory_summary_counts", JSONObject(memorySummaryCounts).toString())
+                                                .putString("thread_interaction_modes", JSONObject(interactionModes).toString())
+                                                .putString("thread_scene_notes", JSONObject(sceneNotes).toString())
+                                                .apply()
+                                            persistThreadMetadata()
                                             saveCharacters(characters.filterNot { it.id == character.id })
-                                            status = "角色已删除"
+                                            status = "角色及其剧情线数据已删除"
                                         }) { Text("删除") }
                                     }
                                 }
