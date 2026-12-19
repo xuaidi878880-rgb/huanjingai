@@ -1,12 +1,16 @@
 package com.huanjingai.app
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -17,6 +21,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -82,6 +88,24 @@ private fun HuanJingApp() {
     val prefs = remember { context.getSharedPreferences("huanjingai", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
     var tab by remember { mutableIntStateOf(0) }
+    var chatWallpaperUri by remember { mutableStateOf(prefs.getString("chat_wallpaper_uri", null)) }
+    var wallpaperOpacity by remember { mutableFloatStateOf(prefs.getFloat("chat_wallpaper_opacity", 0.34f)) }
+    val wallpaperBitmap by produceState<Bitmap?>(initialValue = null, key1 = chatWallpaperUri) {
+        value = if (chatWallpaperUri.isNullOrBlank()) null else withContext(Dispatchers.IO) {
+            try { context.contentResolver.openInputStream(Uri.parse(chatWallpaperUri))?.use { BitmapFactory.decodeStream(it) } }
+            catch (_: Exception) { null }
+        }
+    }
+    val wallpaperPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                chatWallpaperUri = uri.toString()
+                prefs.edit().putString("chat_wallpaper_uri", chatWallpaperUri).apply()
+                status = "聊天背景已更新"
+            } catch (e: Exception) { status = "背景图片读取失败：" + (e.message ?: "权限不足") }
+        }
+    }
     var primaryBaseUrl by remember { mutableStateOf(prefs.getString("primaryBaseUrl", prefs.getString("baseUrl", "https://api.openai.com/v1")) ?: "") }
     var primaryApiKey by remember { mutableStateOf(prefs.getString("primaryApiKey", prefs.getString("apiKey", "")) ?: "") }
     var primaryModel by remember { mutableStateOf(prefs.getString("primaryModel", prefs.getString("model", "gpt-4o-mini")) ?: "") }
@@ -432,7 +456,15 @@ private fun HuanJingApp() {
             }
         ) { padding ->
             when (tab) {
-                0 -> Column(Modifier.fillMaxSize().padding(padding).padding(12.dp)) {
+                0 -> Box(Modifier.fillMaxSize().padding(padding)) {
+                    if (wallpaperBitmap != null) {
+                        Image(bitmap = wallpaperBitmap!!.asImageBitmap(), contentDescription = "聊天背景",
+                            modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alpha = wallpaperOpacity)
+                        Box(Modifier.fillMaxSize().background(Color(0x990C0B16)))
+                    } else {
+                        Box(Modifier.fillMaxSize().background(Color(0xFF12111D)))
+                    }
+                    Column(Modifier.fillMaxSize().padding(12.dp)) {
                     Row {
                         Text("当前角色：", color = Color.LightGray)
                         var expanded by remember { mutableStateOf(false) }
@@ -663,6 +695,7 @@ private fun HuanJingApp() {
                             Text(if (busy) "…" else "发送")
                         }
                     }
+                    }
                 }
                 1 -> Column(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -828,6 +861,43 @@ private fun HuanJingApp() {
                     Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    Text("外观与背景", color = Color(0xFFB69CFF), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text("聊天背景支持从手机相册选择图片。图片仅保存在本机引用中，不会上传到服务器。",
+                        color = Color.LightGray, fontSize = 12.sp)
+                    if (wallpaperBitmap != null) {
+                        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF252535))) {
+                            Image(bitmap = wallpaperBitmap!!.asImageBitmap(), contentDescription = "当前聊天背景预览",
+                                modifier = Modifier.fillMaxWidth().height(132.dp), contentScale = ContentScale.Crop)
+                        }
+                    } else {
+                        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF252535))) {
+                            Box(Modifier.fillMaxWidth().height(112.dp).background(
+                                androidx.compose.ui.graphics.Brush.linearGradient(
+                                    listOf(Color(0xFF17152A), Color(0xFF49366D), Color(0xFF183B43))
+                                )), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                                Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+                                    Text("幻境 · 默认星雾", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                    Text("深紫星雾与青色微光", color = Color.LightGray, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { wallpaperPicker.launch(arrayOf("image/*")) }, modifier = Modifier.weight(1f)) {
+                            Text("从相册选择背景")
+                        }
+                        OutlinedButton(onClick = {
+                            chatWallpaperUri = null
+                            prefs.edit().remove("chat_wallpaper_uri").apply()
+                            status = "已恢复默认背景"
+                        }, modifier = Modifier.weight(1f)) { Text("恢复默认") }
+                    }
+                    Text("背景图片显示强度：${(wallpaperOpacity * 100).toInt()}%", color = Color.LightGray, fontSize = 12.sp)
+                    Slider(value = wallpaperOpacity, onValueChange = {
+                        wallpaperOpacity = it
+                        prefs.edit().putFloat("chat_wallpaper_opacity", it).apply()
+                    }, valueRange = 0.08f..0.72f)
+                    Divider(color = Color.DarkGray)
                     Text("AI 接口设置", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                     Text("仅保留两个独立接口：主模型与备用模型。聊天页可随时切换。",
                         color = Color.LightGray, fontSize = 13.sp)
