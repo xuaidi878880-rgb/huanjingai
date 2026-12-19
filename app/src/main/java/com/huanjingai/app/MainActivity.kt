@@ -696,25 +696,51 @@ private fun HuanJingApp() {
                             }
                         }
                         itemsIndexed(messages) { index, message ->
-                            Card(colors = CardDefaults.cardColors(
-                                containerColor = if (message.role == "user") Color(0xFF514078) else Color(0xFF252535)
-                            )) {
-                                Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                                    Text(message.content, color = Color.White)
-                                    Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                                        if (message.role == "user") {
+                            val isUser = message.role == "user"
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
+                                verticalAlignment = androidx.compose.ui.Alignment.Top
+                            ) {
+                                if (!isUser) {
+                                    CharacterAvatar(selectedCharacter.avatarUri, 34)
+                                    Spacer(Modifier.width(7.dp))
+                                }
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(0.88f),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = if (isUser) Color(0xFF514078) else Color(0xFF252535)
+                                    )
+                                ) {
+                                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                                        Text(
+                                            if (isUser) "你" else selectedCharacter.name,
+                                            color = if (isUser) Color(0xFFD8C9FF) else Color(0xFFB9A3FF),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(message.content, color = Color.White)
+                                        Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                                            TextButton(onClick = {
+                                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("message", message.content))
+                                                status = "消息已复制"
+                                            }) { Text("复制") }
+                                            if (isUser) {
+                                                TextButton(enabled = !busy, onClick = {
+                                                    draft = message.content
+                                                    saveSessions(sessions + (activeThreadId to messages.take(index)))
+                                                    status = "已载入编辑；修改后重新发送即可"
+                                                }) { Text("编辑") }
+                                            } else {
+                                                TextButton(enabled = !busy, onClick = { regenerate(index) }) { Text("重新生成") }
+                                            }
                                             TextButton(enabled = !busy, onClick = {
-                                                draft = message.content
                                                 saveSessions(sessions + (activeThreadId to messages.take(index)))
-                                                status = "已载入编辑；修改后重新发送即可"
-                                            }) { Text("编辑") }
-                                        } else {
-                                            TextButton(enabled = !busy, onClick = { regenerate(index) }) { Text("重新生成") }
+                                                status = "已删除此条消息及后续内容"
+                                            }) { Text("删除后续") }
                                         }
-                                        TextButton(enabled = !busy, onClick = {
-                                            saveSessions(sessions + (activeThreadId to messages.take(index)))
-                                            status = "已删除此条消息及后续内容"
-                                        }) { Text("从此处删除") }
                                     }
                                 }
                             }
