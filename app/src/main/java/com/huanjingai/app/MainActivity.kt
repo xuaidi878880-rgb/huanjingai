@@ -698,7 +698,7 @@ private fun HuanJingApp() {
                     }
                     }
                 }
-                1 -> Column(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
+                1 -> Column(Modifier.fillMaxSize().padding(padding).background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF12111D), Color(0xFF211A32), Color(0xFF101820)))).padding(16.dp)) {
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         Text("角色卡", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.weight(1f))
@@ -771,7 +771,7 @@ private fun HuanJingApp() {
                         )
                     }
                 }
-                2 -> Column(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
+                2 -> Column(Modifier.fillMaxSize().padding(padding).background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF12111D), Color(0xFF211A32), Color(0xFF101820)))).padding(16.dp)) {
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         Text("世界书", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.weight(1f))
@@ -830,7 +830,7 @@ private fun HuanJingApp() {
                         )
                     }
                 }
-                4 -> Column(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
+                4 -> Column(Modifier.fillMaxSize().padding(padding).background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF12111D), Color(0xFF211A32), Color(0xFF101820)))).padding(16.dp)) {
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         Text("世界建造器", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.weight(1f))
@@ -874,7 +874,7 @@ private fun HuanJingApp() {
                     }
                 }
                 else -> Column(
-                    Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
+                    Modifier.fillMaxSize().padding(padding).background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF12111D), Color(0xFF211A32), Color(0xFF101820)))).verticalScroll(rememberScrollState()).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text("外观与背景", color = Color(0xFFB69CFF), fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -1017,7 +1017,7 @@ private fun HuanJingApp() {
                     }
                     Text("API Key 仅保存在本机应用配置中。请勿分享包含密钥的应用数据。", color = Color.Gray, fontSize = 12.sp)
                     Text("上下文数量只影响发送给 AI 的最近消息，不会删除本地聊天记录。", color = Color.Gray, fontSize = 12.sp)
-                    Text("幻境AI 0.4.2 · 角色互动与自定义背景", color = Color.Gray, fontSize = 12.sp)
+                    Text("幻境AI 0.5.0 · 世界书增强与沉浸式主题", color = Color.Gray, fontSize = 12.sp)
                 }
             }
         }
