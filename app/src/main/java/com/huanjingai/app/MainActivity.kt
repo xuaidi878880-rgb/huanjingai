@@ -157,9 +157,8 @@ private fun HuanJingApp() {
     var worlds by remember { mutableStateOf(loadWorldProjects(prefs)) }
     var selectedWorldId by remember { mutableStateOf(prefs.getString("selected_world_id", "") ?: "") }
     var threadWorldSelections by remember {
-        mutableStateOf(loadStringMap(prefs, "thread_world_selections").ifEmpty {
-            sessions.keys.associateWith { selectedWorldId }
-        })
+        val savedSelections = loadStringMap(prefs, "thread_world_selections")
+        mutableStateOf(sessions.keys.associateWith { threadId -> savedSelections[threadId] ?: selectedWorldId })
     }
     var draft by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -369,8 +368,9 @@ private fun HuanJingApp() {
                 entries = loadWorldBook(prefs)
                 worlds = loadWorldProjects(prefs)
                 selectedWorldId = prefs.getString("selected_world_id", "") ?: ""
-                threadWorldSelections = loadStringMap(prefs, "thread_world_selections").ifEmpty {
-                    sessions.keys.associateWith { selectedWorldId }
+                val restoredWorldSelections = loadStringMap(prefs, "thread_world_selections")
+                threadWorldSelections = sessions.keys.associateWith { threadId ->
+                    restoredWorldSelections[threadId] ?: selectedWorldId
                 }
                 threadMemories = loadStringMap(prefs, "thread_memories")
                 memorySummaryCounts = loadStringMap(prefs, "memory_summary_counts")
