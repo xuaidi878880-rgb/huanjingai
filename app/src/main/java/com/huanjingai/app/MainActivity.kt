@@ -1429,6 +1429,15 @@ private fun buildSystemPrompt(
             if (world.economy.isNotBlank()) appendLine("经济与贸易体系：${world.economy}")
             if (world.taboos.isNotBlank()) appendLine("禁忌与秘密：${world.taboos}")
             if (world.notes.isNotBlank()) appendLine("补充设定：${world.notes}")
+            if (world.records.isNotEmpty()) {
+                appendLine("\n【结构化世界档案】")
+                world.records.forEach { record ->
+                    appendLine("【${record.category}】${record.name}")
+                    if (record.summary.isNotBlank()) appendLine("摘要：${record.summary}")
+                    if (record.details.isNotBlank()) appendLine("详情：${record.details}")
+                    if (record.tags.isNotEmpty()) appendLine("标签：${record.tags.joinToString("、")}")
+                }
+            }
             appendLine("请严格遵守以上世界设定，避免擅自修改已确立的事实。")
         }
         if (entries.isNotEmpty()) {
@@ -1647,7 +1656,13 @@ private fun worldProjectsToJson(worlds: List<WorldProject>): JSONArray = JSONArr
             .put("premise", world.premise).put("rules", world.rules).put("locations", world.locations)
             .put("factions", world.factions).put("timeline", world.timeline).put("notes", world.notes)
             .put("characters", world.characters).put("species", world.species).put("creatures", world.creatures)
-            .put("artifacts", world.artifacts).put("economy", world.economy).put("taboos", world.taboos))
+            .put("artifacts", world.artifacts).put("economy", world.economy).put("taboos", world.taboos)
+            .put("records", JSONArray().apply {
+                world.records.forEach { record ->
+                    put(JSONObject().put("id", record.id).put("category", record.category).put("name", record.name)
+                        .put("summary", record.summary).put("details", record.details).put("tags", JSONArray(record.tags)))
+                }
+            }))
     }
 }
 
@@ -1663,7 +1678,20 @@ private fun loadWorldProjects(prefs: android.content.SharedPreferences): List<Wo
             timeline = o.optString("timeline"), notes = o.optString("notes"),
             characters = o.optString("characters"), species = o.optString("species"),
             creatures = o.optString("creatures"), artifacts = o.optString("artifacts"),
-            economy = o.optString("economy"), taboos = o.optString("taboos")
+            economy = o.optString("economy"), taboos = o.optString("taboos"),
+            records = (0 until (o.optJSONArray("records")?.length() ?: 0)).mapNotNull { index ->
+                try {
+                    val item = o.getJSONArray("records").getJSONObject(index)
+                    WorldRecord(
+                        id = item.optString("id").ifBlank { UUID.randomUUID().toString() },
+                        category = item.optString("category", "其他"),
+                        name = item.optString("name", "未命名条目"),
+                        summary = item.optString("summary"),
+                        details = item.optString("details"),
+                        tags = jsonArrayStrings(item.optJSONArray("tags"))
+                    )
+                } catch (_: Exception) { null }
+            }
         )
     }
 } catch (_: Exception) { emptyList() }
