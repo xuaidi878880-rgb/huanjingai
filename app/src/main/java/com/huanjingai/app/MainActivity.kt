@@ -114,8 +114,7 @@ private fun HuanJingApp() {
     var wallpaperOpacity by remember { mutableFloatStateOf(prefs.getFloat("chat_wallpaper_opacity", 0.34f)) }
     val wallpaperBitmap by produceState<Bitmap?>(initialValue = null, key1 = chatWallpaperUri) {
         value = if (chatWallpaperUri.isNullOrBlank()) null else withContext(Dispatchers.IO) {
-            try { context.contentResolver.openInputStream(Uri.parse(chatWallpaperUri))?.use { BitmapFactory.decodeStream(it) } }
-            catch (_: Exception) { null }
+            decodeSampledBitmap(context, Uri.parse(chatWallpaperUri), 1440, 2560)
         }
     }
     var primaryBaseUrl by remember { mutableStateOf(prefs.getString("primaryBaseUrl", prefs.getString("baseUrl", "https://api.openai.com/v1")) ?: "") }
@@ -1143,13 +1142,27 @@ private fun HuanJingApp() {
 }
 
 
+private fun decodeSampledBitmap(context: Context, uri: Uri, reqWidth: Int, reqHeight: Int): Bitmap? {
+    return try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= reqWidth && bounds.outHeight / (sample * 2) >= reqHeight) sample *= 2
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.RGB_565
+        }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+    } catch (_: Exception) { null }
+}
+
 @Composable
 private fun CharacterAvatar(uri: String, size: Int) {
     val context = LocalContext.current
     val bitmap by produceState<Bitmap?>(initialValue = null, key1 = uri) {
         value = if (uri.isBlank()) null else withContext(Dispatchers.IO) {
-            try { context.contentResolver.openInputStream(Uri.parse(uri))?.use { BitmapFactory.decodeStream(it) } }
-            catch (_: Exception) { null }
+            decodeSampledBitmap(context, Uri.parse(uri), (size * context.resources.displayMetrics.density * 2).toInt(), (size * context.resources.displayMetrics.density * 2).toInt())
         }
     }
     if (bitmap != null) {
@@ -1168,8 +1181,7 @@ private fun CharacterCover(uri: String, height: Int) {
     val context = LocalContext.current
     val bitmap by produceState<Bitmap?>(initialValue = null, key1 = uri) {
         value = if (uri.isBlank()) null else withContext(Dispatchers.IO) {
-            try { context.contentResolver.openInputStream(Uri.parse(uri))?.use { BitmapFactory.decodeStream(it) } }
-            catch (_: Exception) { null }
+            decodeSampledBitmap(context, Uri.parse(uri), 1440, (height * context.resources.displayMetrics.density * 2).toInt())
         }
     }
     Box(
