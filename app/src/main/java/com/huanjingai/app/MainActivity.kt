@@ -88,6 +88,9 @@ private fun HuanJingApp() {
     var topPText by remember { mutableStateOf(prefs.getFloat("topP", 1.0f).toString()) }
     var maxTokensText by remember { mutableStateOf(prefs.getInt("maxTokens", 1200).toString()) }
     var contextLimitText by remember { mutableStateOf(prefs.getInt("contextLimit", 24).toString()) }
+    var autoMemoryEnabled by remember { mutableStateOf(prefs.getBoolean("autoMemoryEnabled", true)) }
+    var threadMemories by remember { mutableStateOf(loadStringMap(prefs, "thread_memories")) }
+    var memorySummaryCounts by remember { mutableStateOf(loadStringMap(prefs, "memory_summary_counts")) }
     val activeBaseUrl = if (activeModelSlot == 1) primaryBaseUrl else backupBaseUrl
     val activeApiKey = if (activeModelSlot == 1) primaryApiKey else backupApiKey
     val activeModel = if (activeModelSlot == 1) primaryModel else backupModel
@@ -137,6 +140,13 @@ private fun HuanJingApp() {
         entries = next
         prefs.edit().putString("world_book", worldBookToJson(next).toString()).apply()
     }
+    fun saveThreadMemory(threadId: String, memory: String, messageCount: Int) {
+        threadMemories = threadMemories + (threadId to memory)
+        memorySummaryCounts = memorySummaryCounts + (threadId to messageCount.toString())
+        prefs.edit().putString("thread_memories", JSONObject(threadMemories).toString())
+            .putString("memory_summary_counts", JSONObject(memorySummaryCounts).toString()).apply()
+    }
+
     fun saveWorldProjects(next: List<WorldProject>) {
         worlds = next
         prefs.edit().putString("world_projects", worldProjectsToJson(next).toString()).apply()
@@ -199,15 +209,33 @@ private fun HuanJingApp() {
                     history.takeLast(8).any { it.content.contains(key, true) })
             }
         }
-        val systemPrompt = buildSystemPrompt(selectedCharacter, activeEntries, selectedWorld)
+        val systemPrompt = buildSystemPrompt(selectedCharacter, activeEntries, selectedWorld, threadMemories[activeThreadId].orEmpty())
         scope.launch {
             try {
                 val answer = withContext(Dispatchers.IO) {
                     requestAI(activeBaseUrl, activeApiKey, activeModel, systemPrompt, history, temperatureText.toFloatOrNull()?.coerceIn(0f, 2f) ?: 0.9f, topPText.toFloatOrNull()?.coerceIn(0f, 1f) ?: 1f, maxTokensText.toIntOrNull()?.coerceIn(64, 8192) ?: 1200, contextLimitText.toIntOrNull()?.coerceIn(2, 200) ?: 24)
                 }
-                val latest = sessions[activeThreadId] ?: history
-                saveSessions(sessions + (activeThreadId to (latest + ChatMessage("assistant", answer))))
-                status = if (activeEntries.isEmpty()) "回复完成" else "回复完成 · 已触发 ${activeEntries.size} 条世界书"
+                val latest = (sessions[activeThreadId] ?: history) + ChatMessage("assistant", answer)
+                saveSessions(sessions + (activeThreadId to latest))
+                if (autoMemoryEnabled && latest.size - (memorySummaryCounts[activeThreadId]?.toIntOrNull() ?: 0) >= 12) {
+                    try {
+                        status = "回复完成，正在整理剧情记忆…"
+                        val memoryPrompt = buildString {
+                            appendLine("你是长期剧情记忆整理器。请把已有记忆与新增对话整合成一份精炼、准确、可持续更新的记忆。")
+                            appendLine("保留：人物身份与关系、用户明确表达的偏好和事实、重要事件及先后顺序、地点与物品、已作出的承诺、当前目标、未解决线索、不能改变的世界设定。")
+                            appendLine("删除重复、寒暄和无关细节；区分已确认事实与猜测；不得编造。使用简洁中文分段，控制在 1200 字以内。只输出更新后的完整记忆，不要解释。")
+                            val oldMemory = threadMemories[activeThreadId].orEmpty()
+                            if (oldMemory.isNotBlank()) appendLine("\n【已有记忆】\n$oldMemory")
+                        }
+                        val summarized = withContext(Dispatchers.IO) {
+                            requestAI(activeBaseUrl, activeApiKey, activeModel, memoryPrompt, latest.takeLast(36), 0.2f, 0.9f, 900, 36)
+                        }
+                        if (summarized.isNotBlank()) saveThreadMemory(activeThreadId, summarized.take(6000), latest.size)
+                    } catch (_: Exception) {
+                        status = "回复完成（本次自动记忆整理未成功，下次会重试）"
+                    }
+                }
+                if (!status.startsWith("回复完成（本次自动记忆")) status = if (activeEntries.isEmpty()) "回复完成" else "回复完成 · 已触发 ${activeEntries.size} 条世界书"
             } catch (e: Exception) {
                 status = "请求失败：" + (e.message ?: "未知错误")
             } finally {
@@ -231,7 +259,7 @@ private fun HuanJingApp() {
         val activeEntries = entries.filter { entry ->
             entry.enabled && entry.keys.any { key -> key.isNotBlank() && question.contains(key, true) }
         }
-        val systemPrompt = buildSystemPrompt(selectedCharacter, activeEntries, selectedWorld)
+        val systemPrompt = buildSystemPrompt(selectedCharacter, activeEntries, selectedWorld, threadMemories[activeThreadId].orEmpty())
         scope.launch {
             try {
                 val answer = withContext(Dispatchers.IO) {
@@ -584,6 +612,17 @@ private fun HuanJingApp() {
                     OutlinedTextField(backupModel, { backupModel = it }, modifier = Modifier.fillMaxWidth(),
                         label = { Text("备用模型名称") }, singleLine = true)
                     Divider(color = Color.DarkGray)
+                    Text("自动长期记忆", color = Color(0xFFB69CFF), fontWeight = FontWeight.Bold)
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("按剧情线独立整理记忆", color = Color.White)
+                            Text("每新增约 12 条消息自动总结一次；会额外调用当前模型，可能产生 API 用量。", color = Color.Gray, fontSize = 12.sp)
+                        }
+                        Switch(checked = autoMemoryEnabled, onCheckedChange = {
+                            autoMemoryEnabled = it
+                            prefs.edit().putBoolean("autoMemoryEnabled", it).apply()
+                        })
+                    }
                     Text("高级对话参数", color = Color(0xFFB69CFF), fontWeight = FontWeight.Bold)
                     Text("参数由当前选中的主模型或备用模型使用。不同服务商对参数的支持可能略有差异。",
                         color = Color.Gray, fontSize = 12.sp)
@@ -760,7 +799,7 @@ private fun WorldProjectEditorDialog(
     )
 }
 
-private fun buildSystemPrompt(card: CharacterCard, entries: List<WorldEntry>, world: WorldProject? = null): String {
+private fun buildSystemPrompt(card: CharacterCard, entries: List<WorldEntry>, world: WorldProject? = null, threadMemory: String = ""): String {
     return buildString {
         appendLine("你正在扮演以下角色。请保持人设一致，优先使用自然、生动的对话。")
         appendLine("角色名称：${card.name}")
@@ -770,6 +809,7 @@ private fun buildSystemPrompt(card: CharacterCard, entries: List<WorldEntry>, wo
         if (card.exampleDialogue.isNotBlank()) appendLine("示例对话：${card.exampleDialogue}")
         if (card.creatorNotes.isNotBlank()) appendLine("创作者备注：${card.creatorNotes}")
         if (card.longMemory.isNotBlank()) appendLine("\n【角色长期记忆】\n${card.longMemory}\n请在后续互动中保持这些记忆的一致性。")
+        if (threadMemory.isNotBlank()) appendLine("\n【当前剧情线自动记忆】\n$threadMemory\n这是本剧情线此前对话的摘要，优先保持其中已确认事实与关系连续。")
         if (card.systemPrompt.isNotBlank()) appendLine("额外指令：${card.systemPrompt}")
         if (world != null) {
             appendLine("\n【当前故事世界：${world.name}】")
