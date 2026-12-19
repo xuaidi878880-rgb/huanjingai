@@ -128,6 +128,7 @@ private fun HuanJingApp() {
     var editingWorldProject by remember { mutableStateOf<WorldProject?>(null) }
     var pendingExport by remember { mutableStateOf("") }
     var pendingChatExport by remember { mutableStateOf("") }
+    var pendingBackup by remember { mutableStateOf("") }
     var showThreadMemoryDialog by remember { mutableStateOf(false) }
     var threadMemoryDraft by remember { mutableStateOf("") }
     var interactionModes by remember { mutableStateOf(loadStringMap(prefs, "thread_interaction_modes")) }
@@ -214,6 +215,18 @@ private fun HuanJingApp() {
         }
     }
 
+    val backupExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(pendingBackup) }
+                    ?: error("无法写入备份文件")
+                status = "完整备份已导出（未包含 API Key）"
+            } catch (e: Exception) {
+                status = "备份导出失败：" + (e.message ?: "写入失败")
+            }
+        }
+    }
+
     val chatExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri: Uri? ->
         if (uri != null) {
             try {
@@ -222,6 +235,66 @@ private fun HuanJingApp() {
                 status = "当前剧情线已导出为 TXT"
             } catch (e: Exception) {
                 status = "对话导出失败：" + (e.message ?: "写入失败")
+            }
+        }
+    }
+
+    val backupImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: error("无法读取备份文件")
+                val root = JSONObject(raw)
+                require(root.optString("format") == "huanjingai_backup") { "这不是幻境AI完整备份文件" }
+                require(root.optInt("schema_version", 0) == 1) { "暂不支持此备份版本" }
+                val data = root.getJSONObject("data")
+                val importedCharacters = parseCharacterArray(data.getJSONArray("characters"))
+                require(importedCharacters.isNotEmpty()) { "备份中没有角色卡" }
+                val importedSessions = data.getJSONObject("sessions")
+                val importedEntries = data.getJSONArray("world_book")
+                val importedWorlds = data.getJSONArray("world_projects")
+                val editor = prefs.edit()
+                    .putString("characters_v2", JSONArray().also { array -> importedCharacters.forEach { array.put(characterToJson(it)) } }.toString())
+                    .putString("sessions", importedSessions.toString())
+                    .putString("session_owners", data.optJSONObject("session_owners")?.toString() ?: "{}")
+                    .putString("session_titles", data.optJSONObject("session_titles")?.toString() ?: "{}")
+                    .putString("active_sessions", data.optJSONObject("active_sessions")?.toString() ?: "{}")
+                    .putString("world_book", importedEntries.toString())
+                    .putString("world_projects", importedWorlds.toString())
+                    .putString("selected_world_id", data.optString("selected_world_id"))
+                    .putString("thread_memories", data.optJSONObject("thread_memories")?.toString() ?: "{}")
+                    .putString("memory_summary_counts", data.optJSONObject("memory_summary_counts")?.toString() ?: "{}")
+                    .putString("thread_interaction_modes", data.optJSONObject("interaction_modes")?.toString() ?: "{}")
+                    .putString("thread_scene_notes", data.optJSONObject("scene_notes")?.toString() ?: "{}")
+                val settings = data.optJSONObject("settings") ?: JSONObject()
+                if (settings.has("primaryBaseUrl")) editor.putString("primaryBaseUrl", settings.optString("primaryBaseUrl"))
+                if (settings.has("primaryModel")) editor.putString("primaryModel", settings.optString("primaryModel"))
+                if (settings.has("backupBaseUrl")) editor.putString("backupBaseUrl", settings.optString("backupBaseUrl"))
+                if (settings.has("backupModel")) editor.putString("backupModel", settings.optString("backupModel"))
+                if (settings.has("activeModelSlot")) editor.putInt("activeModelSlot", settings.optInt("activeModelSlot"))
+                if (settings.has("temperature")) editor.putFloat("temperature", settings.optDouble("temperature", 0.9).toFloat())
+                if (settings.has("topP")) editor.putFloat("topP", settings.optDouble("topP", 1.0).toFloat())
+                if (settings.has("maxTokens")) editor.putInt("maxTokens", settings.optInt("maxTokens", 1200))
+                if (settings.has("contextLimit")) editor.putInt("contextLimit", settings.optInt("contextLimit", 24))
+                if (settings.has("autoMemoryEnabled")) editor.putBoolean("autoMemoryEnabled", settings.optBoolean("autoMemoryEnabled", true))
+                editor.apply()
+                characters = loadCharacters(prefs)
+                selectedId = characters.first().id
+                sessions = loadSessions(prefs, characters)
+                sessionOwners = loadStringMap(prefs, "session_owners")
+                sessionTitles = loadStringMap(prefs, "session_titles")
+                activeSessions = loadStringMap(prefs, "active_sessions")
+                entries = loadWorldBook(prefs)
+                worlds = loadWorldProjects(prefs)
+                selectedWorldId = prefs.getString("selected_world_id", "") ?: ""
+                threadMemories = loadStringMap(prefs, "thread_memories")
+                memorySummaryCounts = loadStringMap(prefs, "memory_summary_counts")
+                interactionModes = loadStringMap(prefs, "thread_interaction_modes")
+                sceneNotes = loadStringMap(prefs, "thread_scene_notes")
+                status = "完整备份恢复成功：角色 " + characters.size + " 个、剧情线 " + sessions.size + " 条、世界书 " + entries.size + " 条"
+                tab = 0
+            } catch (e: Exception) {
+                status = "恢复失败：" + (e.message ?: "备份文件无效")
             }
         }
     }
@@ -806,6 +879,45 @@ private fun HuanJingApp() {
                     }, modifier = Modifier.fillMaxWidth()) { Text("保存两个模型配置") }
                     Text("当前使用：${if (activeModelSlot == 1) "主模型" else "备用模型"}", color = Color.LightGray)
                     Text(status, color = Color.Gray, fontSize = 12.sp)
+                    Divider(color = Color.DarkGray)
+                    Text("数据备份与恢复", color = Color(0xFFB69CFF), fontWeight = FontWeight.Bold)
+                    Text("备份包含角色卡、全部剧情线、聊天记录、世界书、世界设定、长期记忆和场景互动。API Key 不会写入文件，恢复时保留本机现有密钥。",
+                        color = Color.Gray, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            pendingBackup = JSONObject().put("format", "huanjingai_backup")
+                                .put("schema_version", 1)
+                                .put("exported_at", java.time.Instant.now().toString())
+                                .put("data", JSONObject()
+                                    .put("characters", charactersToJson(characters))
+                                    .put("sessions", sessionsToJson(sessions))
+                                    .put("session_owners", JSONObject(sessionOwners))
+                                    .put("session_titles", JSONObject(sessionTitles))
+                                    .put("active_sessions", JSONObject(activeSessions))
+                                    .put("world_book", worldBookToJson(entries))
+                                    .put("world_projects", worldProjectsToJson(worlds))
+                                    .put("selected_world_id", selectedWorldId)
+                                    .put("thread_memories", JSONObject(threadMemories))
+                                    .put("memory_summary_counts", JSONObject(memorySummaryCounts))
+                                    .put("interaction_modes", JSONObject(interactionModes))
+                                    .put("scene_notes", JSONObject(sceneNotes))
+                                    .put("settings", JSONObject()
+                                        .put("primaryBaseUrl", primaryBaseUrl)
+                                        .put("primaryModel", primaryModel)
+                                        .put("backupBaseUrl", backupBaseUrl)
+                                        .put("backupModel", backupModel)
+                                        .put("activeModelSlot", activeModelSlot)
+                                        .put("temperature", temperatureText.toFloatOrNull() ?: 0.9f)
+                                        .put("topP", topPText.toFloatOrNull() ?: 1f)
+                                        .put("maxTokens", maxTokensText.toIntOrNull() ?: 1200)
+                                        .put("contextLimit", contextLimitText.toIntOrNull() ?: 24)
+                                        .put("autoMemoryEnabled", autoMemoryEnabled))).toString(2)
+                            backupExportLauncher.launch("huanjingai_backup.json")
+                        }, modifier = Modifier.weight(1f)) { Text("导出完整备份") }
+                        OutlinedButton(onClick = {
+                            backupImportLauncher.launch(arrayOf("application/json", "text/json", "text/plain"))
+                        }, modifier = Modifier.weight(1f)) { Text("恢复完整备份") }
+                    }
                     Text("API Key 仅保存在本机应用配置中。请勿分享包含密钥的应用数据。", color = Color.Gray, fontSize = 12.sp)
                     Text("上下文数量只影响发送给 AI 的最近消息，不会删除本地聊天记录。", color = Color.Gray, fontSize = 12.sp)
                     Text("幻境AI 0.3.6 · 双模型与高级对话参数", color = Color.Gray, fontSize = 12.sp)
