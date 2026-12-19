@@ -462,6 +462,20 @@ private fun HuanJingApp() {
                 }
             }
         ) { padding ->
+            Box(Modifier.fillMaxSize()) {
+                if (tab != 0) {
+                    if (wallpaperBitmap != null) {
+                        Image(bitmap = wallpaperBitmap!!.asImageBitmap(), contentDescription = "全局背景",
+                            modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alpha = wallpaperOpacity)
+                        Box(Modifier.fillMaxSize().background(Color(0xB30C0B16)))
+                    } else {
+                        Box(Modifier.fillMaxSize().background(
+                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                listOf(Color(0xFF12111D), Color(0xFF211A32), Color(0xFF101820))
+                            )
+                        ))
+                    }
+                }
             when (tab) {
                 0 -> Box(Modifier.fillMaxSize().padding(padding)) {
                     if (wallpaperBitmap != null) {
@@ -704,7 +718,7 @@ private fun HuanJingApp() {
                     }
                     }
                 }
-                1 -> Column(Modifier.fillMaxSize().padding(padding).background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF12111D), Color(0xFF211A32), Color(0xFF101820)))).padding(16.dp)) {
+                1 -> Column(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         Text("角色卡", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.weight(1f))
@@ -794,7 +808,7 @@ private fun HuanJingApp() {
                         )
                     }
                 }
-                2 -> Column(Modifier.fillMaxSize().padding(padding).background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF12111D), Color(0xFF211A32), Color(0xFF101820)))).padding(16.dp)) {
+                2 -> Column(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         Text("世界书", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.weight(1f))
@@ -853,7 +867,7 @@ private fun HuanJingApp() {
                         )
                     }
                 }
-                4 -> Column(Modifier.fillMaxSize().padding(padding).background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF12111D), Color(0xFF211A32), Color(0xFF101820)))).padding(16.dp)) {
+                4 -> Column(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         Text("世界建造器", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.weight(1f))
@@ -899,7 +913,7 @@ private fun HuanJingApp() {
                     }
                 }
                 else -> Column(
-                    Modifier.fillMaxSize().padding(padding).background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF12111D), Color(0xFF211A32), Color(0xFF101820)))).verticalScroll(rememberScrollState()).padding(16.dp),
+                    Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text("外观与背景", color = Color(0xFFB69CFF), fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -1044,6 +1058,7 @@ private fun HuanJingApp() {
                     Text("上下文数量只影响发送给 AI 的最近消息，不会删除本地聊天记录。", color = Color.Gray, fontSize = 12.sp)
                     Text("幻境AI 0.6.0 · 结构化世界建造", color = Color.Gray, fontSize = 12.sp)
                 }
+            }
             }
         }
     }
