@@ -40,6 +40,14 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
+import java.io.File
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.FileOutputStream
+import java.security.MessageDigest
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 
 private data class ChatMessage(val role: String, val content: String)
 private data class CharacterCard(
@@ -184,7 +192,7 @@ private fun HuanJingApp() {
     var showWorldRecordEditor by remember { mutableStateOf(false) }
     var pendingExport by remember { mutableStateOf("") }
     var pendingChatExport by remember { mutableStateOf("") }
-    var pendingBackup by remember { mutableStateOf("") }
+    var pendingBackupFile by remember { mutableStateOf<File?>(null) }
     var showThreadMemoryDialog by remember { mutableStateOf(false) }
     var threadMemoryDraft by remember { mutableStateOf("") }
     var interactionModes by remember { mutableStateOf(loadStringMap(prefs, "thread_interaction_modes")) }
@@ -291,12 +299,13 @@ private fun HuanJingApp() {
         }
     }
 
-    val backupExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
+    val backupExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri: Uri? ->
         if (uri != null) {
             try {
-                context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(pendingBackup) }
+                val source = pendingBackupFile ?: error("备份文件尚未生成")
+                context.contentResolver.openOutputStream(uri)?.use { output -> source.inputStream().use { it.copyTo(output) } }
                     ?: error("无法写入备份文件")
-                status = "完整备份已导出（未包含 API Key）"
+                status = "完整备份已导出，包含可读取的图片资源（未包含 API Key）"
             } catch (e: Exception) {
                 status = "备份导出失败：" + (e.message ?: "写入失败")
             }
@@ -318,11 +327,9 @@ private fun HuanJingApp() {
     val backupImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
             try {
-                val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                    ?: error("无法读取备份文件")
-                val root = JSONObject(raw)
+                val root = readHuanjingBackup(context, uri)
                 require(root.optString("format") == "huanjingai_backup") { "这不是幻境AI完整备份文件" }
-                require(root.optInt("schema_version", 0) == 1) { "暂不支持此备份版本" }
+                require(root.optInt("schema_version", 0) in 1..2) { "暂不支持此备份版本" }
                 val data = root.getJSONObject("data")
                 val importedCharacters = parseCharacterArray(data.getJSONArray("characters"))
                 require(importedCharacters.isNotEmpty()) { "备份中没有角色卡" }
@@ -348,6 +355,7 @@ private fun HuanJingApp() {
                     .putString("memory_summary_counts", data.optJSONObject("memory_summary_counts")?.toString() ?: "{}")
                     .putString("thread_interaction_modes", data.optJSONObject("interaction_modes")?.toString() ?: "{}")
                     .putString("thread_scene_notes", data.optJSONObject("scene_notes")?.toString() ?: "{}")
+                    .putString("chat_wallpaper_uri", data.optString("chat_wallpaper_uri"))
                 val settings = data.optJSONObject("settings") ?: JSONObject()
                 if (settings.has("primaryBaseUrl")) editor.putString("primaryBaseUrl", settings.optString("primaryBaseUrl"))
                 if (settings.has("primaryModel")) editor.putString("primaryModel", settings.optString("primaryModel"))
@@ -387,6 +395,7 @@ private fun HuanJingApp() {
                 memorySummaryCounts = loadStringMap(prefs, "memory_summary_counts")
                 interactionModes = loadStringMap(prefs, "thread_interaction_modes")
                 sceneNotes = loadStringMap(prefs, "thread_scene_notes")
+                chatWallpaperUri = prefs.getString("chat_wallpaper_uri", null)
                 status = "完整备份恢复成功：角色 " + characters.size + " 个、剧情线 " + sessions.size + " 条、世界书 " + entries.size + " 条"
                 tab = 0
             } catch (e: Exception) {
@@ -1245,8 +1254,8 @@ private fun HuanJingApp() {
                         color = Color.Gray, fontSize = 12.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = {
-                            pendingBackup = JSONObject().put("format", "huanjingai_backup")
-                                .put("schema_version", 1)
+                            val backupRoot = JSONObject().put("format", "huanjingai_backup")
+                                .put("schema_version", 2)
                                 .put("exported_at", java.time.Instant.now().toString())
                                 .put("data", JSONObject()
                                     .put("characters", charactersToJson(characters))
@@ -1263,6 +1272,7 @@ private fun HuanJingApp() {
                                     .put("memory_summary_counts", JSONObject(memorySummaryCounts))
                                     .put("interaction_modes", JSONObject(interactionModes))
                                     .put("scene_notes", JSONObject(sceneNotes))
+                                    .put("chat_wallpaper_uri", chatWallpaperUri ?: "")
                                     .put("settings", JSONObject()
                                         .put("primaryBaseUrl", primaryBaseUrl)
                                         .put("primaryModel", primaryModel)
@@ -1273,11 +1283,12 @@ private fun HuanJingApp() {
                                         .put("topP", topPText.toFloatOrNull() ?: 1f)
                                         .put("maxTokens", maxTokensText.toIntOrNull() ?: 1200)
                                         .put("contextLimit", contextLimitText.toIntOrNull() ?: 24)
-                                        .put("autoMemoryEnabled", autoMemoryEnabled))).toString(2)
-                            backupExportLauncher.launch("huanjingai_backup.json")
+                                        .put("autoMemoryEnabled", autoMemoryEnabled)))
+                            pendingBackupFile = createHuanjingBackup(context, backupRoot)
+                            backupExportLauncher.launch("huanjingai_backup.hjbackup.zip")
                         }, modifier = Modifier.weight(1f)) { Text("导出完整备份") }
                         OutlinedButton(onClick = {
-                            backupImportLauncher.launch(arrayOf("application/json", "text/json", "text/plain"))
+                            backupImportLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/json", "text/json", "text/plain", "application/octet-stream"))
                         }, modifier = Modifier.weight(1f)) { Text("恢复完整备份") }
                     }
                     Text("API Key 仅保存在本机应用配置中。请勿分享包含密钥的应用数据。", color = Color.Gray, fontSize = 12.sp)
@@ -1290,6 +1301,136 @@ private fun HuanJingApp() {
     }
 }
 
+
+
+private fun createHuanjingBackup(context: Context, root: JSONObject): File {
+    val data = root.getJSONObject("data")
+    val images = linkedMapOf<String, String>()
+    val cards = data.getJSONArray("characters")
+    for (i in 0 until cards.length()) {
+        val card = cards.getJSONObject(i)
+        for (key in listOf("avatar_uri", "cover_uri")) {
+            val original = card.optString(key)
+            if (original.isNotBlank()) {
+                val archivePath = addBackupImage(context, original, images)
+                if (archivePath != null) card.put(key, "hjbackup://$archivePath")
+            }
+        }
+    }
+    val wallpaper = data.optString("chat_wallpaper_uri")
+    if (wallpaper.isNotBlank()) {
+        val archivePath = addBackupImage(context, wallpaper, images)
+        if (archivePath != null) data.put("chat_wallpaper_uri", "hjbackup://$archivePath")
+    }
+    val target = File(context.cacheDir, "huanjingai-backup-${System.currentTimeMillis()}.zip")
+    ZipOutputStream(BufferedOutputStream(FileOutputStream(target))).use { zip ->
+        zip.putNextEntry(ZipEntry("backup.json"))
+        zip.write(root.toString(2).toByteArray(Charsets.UTF_8))
+        zip.closeEntry()
+        images.forEach { (archivePath, sourceUri) ->
+            val uri = Uri.parse(sourceUri)
+            val input = context.contentResolver.openInputStream(uri) ?: return@forEach
+            zip.putNextEntry(ZipEntry(archivePath))
+            input.use { it.copyTo(zip) }
+            zip.closeEntry()
+        }
+    }
+    return target
+}
+
+private fun addBackupImage(context: Context, uriText: String, images: MutableMap<String, String>): String? {
+    return try {
+        val uri = Uri.parse(uriText)
+        val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                total += count
+                if (total > 25 * 1024 * 1024) return null
+                out.write(buffer, 0, count)
+            }
+            out.toByteArray()
+        } ?: return null
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it) }
+        val mime = context.contentResolver.getType(uri).orEmpty()
+        val ext = when (mime.lowercase()) {
+            "image/png" -> "png"
+            "image/webp" -> "webp"
+            "image/gif" -> "gif"
+            "image/jpeg" -> "jpg"
+            else -> "img"
+        }
+        val path = "images/$digest.$ext"
+        if (images.values.none { it == uriText }) images[path] = uriText
+        path
+    } catch (_: Exception) { null }
+}
+
+private fun readHuanjingBackup(context: Context, uri: Uri): JSONObject {
+    val input = context.contentResolver.openInputStream(uri) ?: error("无法读取备份文件")
+    val buffered = BufferedInputStream(input)
+    buffered.mark(4)
+    val signature = ByteArray(4)
+    val count = buffered.read(signature)
+    buffered.reset()
+    val isZip = count >= 2 && signature[0] == 0x50.toByte() && signature[1] == 0x4b.toByte()
+    if (!isZip) return JSONObject(buffered.bufferedReader().use { it.readText() })
+    val imageRoot = File(context.filesDir, "restored_images").apply { mkdirs() }
+    var totalBytes = 0L
+    var backupJson: String? = null
+    ZipInputStream(buffered).use { zip ->
+        while (true) {
+            val entry = zip.nextEntry ?: break
+            val name = entry.name.replace('\\\\', '/')
+            require(!entry.isDirectory && !name.startsWith("/") && !name.split('/').any { it == ".." }) { "备份包含不安全的文件路径" }
+            if (name == "backup.json") {
+                backupJson = zip.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            } else if (name.startsWith("images/")) {
+                val fileName = name.substringAfterLast('/')
+                require(fileName.matches(Regex("[a-fA-F0-9]{64}\\\\.(png|jpg|webp|gif|img)"))) { "备份图片文件名无效" }
+                val target = File(imageRoot, fileName)
+                FileOutputStream(target).use { output ->
+                    val buffer = ByteArray(8192)
+                    var imageBytes = 0L
+                    while (true) {
+                        val n = zip.read(buffer)
+                        if (n < 0) break
+                        imageBytes += n
+                        totalBytes += n
+                        require(imageBytes <= 25L * 1024 * 1024 && totalBytes <= 100L * 1024 * 1024) { "备份图片总量超过限制" }
+                        output.write(buffer, 0, n)
+                    }
+                }
+            }
+            zip.closeEntry()
+        }
+    }
+    val root = JSONObject(backupJson ?: error("备份中缺少 backup.json"))
+    val data = root.getJSONObject("data")
+    val cards = data.optJSONArray("characters") ?: JSONArray()
+    for (i in 0 until cards.length()) {
+        val card = cards.getJSONObject(i)
+        for (key in listOf("avatar_uri", "cover_uri")) {
+            val value = card.optString(key)
+            if (value.startsWith("hjbackup://images/")) {
+                val file = File(imageRoot, value.removePrefix("hjbackup://images/").substringAfterLast('/'))
+                require(file.canonicalPath.startsWith(imageRoot.canonicalPath + File.separator) && file.exists()) { "备份中的角色图片缺失" }
+                card.put(key, Uri.fromFile(file).toString())
+            }
+        }
+    }
+    val wallpaper = data.optString("chat_wallpaper_uri")
+    if (wallpaper.startsWith("hjbackup://images/")) {
+        val file = File(imageRoot, wallpaper.removePrefix("hjbackup://images/").substringAfterLast('/'))
+        require(file.canonicalPath.startsWith(imageRoot.canonicalPath + File.separator) && file.exists()) { "备份中的背景图片缺失" }
+        data.put("chat_wallpaper_uri", Uri.fromFile(file).toString())
+    }
+    return root
+}
 
 private fun decodeSampledBitmap(context: Context, uri: Uri, reqWidth: Int, reqHeight: Int): Bitmap? {
     return try {
