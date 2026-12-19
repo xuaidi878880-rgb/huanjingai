@@ -278,7 +278,7 @@ private fun HuanJingApp() {
                 val importedEntries = data.getJSONArray("world_book")
                 val importedWorlds = data.getJSONArray("world_projects")
                 val editor = prefs.edit()
-                    .putString("characters_v2", JSONArray().also { array -> importedCharacters.forEach { array.put(characterToJson(it)) } }.toString())
+                    .putString("characters_v2", charactersToJson(importedCharacters).toString())
                     .putString("sessions", importedSessions.toString())
                     .putString("session_owners", data.optJSONObject("session_owners")?.toString() ?: "{}")
                     .putString("session_titles", data.optJSONObject("session_titles")?.toString() ?: "{}")
