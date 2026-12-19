@@ -8,6 +8,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -82,6 +84,10 @@ private fun HuanJingApp() {
     var backupApiKey by remember { mutableStateOf(prefs.getString("backupApiKey", "") ?: "") }
     var backupModel by remember { mutableStateOf(prefs.getString("backupModel", "gpt-4o-mini") ?: "") }
     var activeModelSlot by remember { mutableIntStateOf(prefs.getInt("activeModelSlot", 1).coerceIn(1, 2)) }
+    var temperatureText by remember { mutableStateOf(prefs.getFloat("temperature", 0.9f).toString()) }
+    var topPText by remember { mutableStateOf(prefs.getFloat("topP", 1.0f).toString()) }
+    var maxTokensText by remember { mutableStateOf(prefs.getInt("maxTokens", 1200).toString()) }
+    var contextLimitText by remember { mutableStateOf(prefs.getInt("contextLimit", 24).toString()) }
     val activeBaseUrl = if (activeModelSlot == 1) primaryBaseUrl else backupBaseUrl
     val activeApiKey = if (activeModelSlot == 1) primaryApiKey else backupApiKey
     val activeModel = if (activeModelSlot == 1) primaryModel else backupModel
@@ -197,7 +203,7 @@ private fun HuanJingApp() {
         scope.launch {
             try {
                 val answer = withContext(Dispatchers.IO) {
-                    requestAI(activeBaseUrl, activeApiKey, activeModel, systemPrompt, history)
+                    requestAI(activeBaseUrl, activeApiKey, activeModel, systemPrompt, history, temperatureText.toFloatOrNull()?.coerceIn(0f, 2f) ?: 0.9f, topPText.toFloatOrNull()?.coerceIn(0f, 1f) ?: 1f, maxTokensText.toIntOrNull()?.coerceIn(64, 8192) ?: 1200, contextLimitText.toIntOrNull()?.coerceIn(2, 200) ?: 24)
                 }
                 val latest = sessions[activeThreadId] ?: history
                 saveSessions(sessions + (activeThreadId to (latest + ChatMessage("assistant", answer))))
@@ -229,7 +235,7 @@ private fun HuanJingApp() {
         scope.launch {
             try {
                 val answer = withContext(Dispatchers.IO) {
-                    requestAI(activeBaseUrl, activeApiKey, activeModel, systemPrompt, history)
+                    requestAI(activeBaseUrl, activeApiKey, activeModel, systemPrompt, history, temperatureText.toFloatOrNull()?.coerceIn(0f, 2f) ?: 0.9f, topPText.toFloatOrNull()?.coerceIn(0f, 1f) ?: 1f, maxTokensText.toIntOrNull()?.coerceIn(64, 8192) ?: 1200, contextLimitText.toIntOrNull()?.coerceIn(2, 200) ?: 24)
                 }
                 val latest = sessions[activeThreadId] ?: history
                 saveSessions(sessions + (activeThreadId to (latest + ChatMessage("assistant", answer))))
@@ -556,7 +562,7 @@ private fun HuanJingApp() {
                     }
                 }
                 else -> Column(
-                    Modifier.fillMaxSize().padding(padding).padding(16.dp),
+                    Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text("AI 接口设置", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
@@ -577,6 +583,18 @@ private fun HuanJingApp() {
                         label = { Text("备用模型 API Key") }, singleLine = true)
                     OutlinedTextField(backupModel, { backupModel = it }, modifier = Modifier.fillMaxWidth(),
                         label = { Text("备用模型名称") }, singleLine = true)
+                    Divider(color = Color.DarkGray)
+                    Text("高级对话参数", color = Color(0xFFB69CFF), fontWeight = FontWeight.Bold)
+                    Text("参数由当前选中的主模型或备用模型使用。不同服务商对参数的支持可能略有差异。",
+                        color = Color.Gray, fontSize = 12.sp)
+                    OutlinedTextField(temperatureText, { temperatureText = it }, modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Temperature（0–2，默认 0.9）") }, singleLine = true)
+                    OutlinedTextField(topPText, { topPText = it }, modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Top P（0–1，默认 1）") }, singleLine = true)
+                    OutlinedTextField(maxTokensText, { maxTokensText = it }, modifier = Modifier.fillMaxWidth(),
+                        label = { Text("最大回复 Token（64–8192，默认 1200）") }, singleLine = true)
+                    OutlinedTextField(contextLimitText, { contextLimitText = it }, modifier = Modifier.fillMaxWidth(),
+                        label = { Text("上下文消息数量（2–200，默认 24）") }, singleLine = true)
                     Button(onClick = {
                         prefs.edit()
                             .putString("primaryBaseUrl", primaryBaseUrl.trim().trimEnd('/'))
@@ -586,6 +604,10 @@ private fun HuanJingApp() {
                             .putString("backupApiKey", backupApiKey.trim())
                             .putString("backupModel", backupModel.trim())
                             .putInt("activeModelSlot", activeModelSlot)
+                            .putFloat("temperature", temperatureText.toFloatOrNull()?.coerceIn(0f, 2f) ?: 0.9f)
+                            .putFloat("topP", topPText.toFloatOrNull()?.coerceIn(0f, 1f) ?: 1f)
+                            .putInt("maxTokens", maxTokensText.toIntOrNull()?.coerceIn(64, 8192) ?: 1200)
+                            .putInt("contextLimit", contextLimitText.toIntOrNull()?.coerceIn(2, 200) ?: 24)
                             .putString("baseUrl", primaryBaseUrl.trim().trimEnd('/'))
                             .putString("apiKey", primaryApiKey.trim())
                             .putString("model", primaryModel.trim()).apply()
@@ -594,7 +616,8 @@ private fun HuanJingApp() {
                     Text("当前使用：${if (activeModelSlot == 1) "主模型" else "备用模型"}", color = Color.LightGray)
                     Text(status, color = Color.Gray, fontSize = 12.sp)
                     Text("API Key 仅保存在本机应用配置中。请勿分享包含密钥的应用数据。", color = Color.Gray, fontSize = 12.sp)
-                    Text("幻境AI 0.3.5 · 双模型切换", color = Color.Gray, fontSize = 12.sp)
+                    Text("上下文数量只影响发送给 AI 的最近消息，不会删除本地聊天记录。", color = Color.Gray, fontSize = 12.sp)
+                    Text("幻境AI 0.3.6 · 双模型与高级对话参数", color = Color.Gray, fontSize = 12.sp)
                 }
             }
         }
@@ -766,12 +789,29 @@ private fun buildSystemPrompt(card: CharacterCard, entries: List<WorldEntry>, wo
     }
 }
 
-private fun requestAI(baseUrl: String, apiKey: String, model: String, systemPrompt: String, history: List<ChatMessage>): String {
+private fun requestAI(
+    baseUrl: String,
+    apiKey: String,
+    model: String,
+    systemPrompt: String,
+    history: List<ChatMessage>,
+    temperature: Float = 0.9f,
+    topP: Float = 1f,
+    maxTokens: Int = 1200,
+    contextLimit: Int = 24
+): String {
     val endpoint = baseUrl.trim().trimEnd('/') + "/chat/completions"
     val messages = JSONArray()
     messages.put(JSONObject().put("role", "system").put("content", systemPrompt))
-    history.forEach { messages.put(JSONObject().put("role", it.role).put("content", it.content)) }
-    val body = JSONObject().put("model", model).put("messages", messages)
+    history.takeLast(contextLimit.coerceIn(2, 200)).forEach {
+        messages.put(JSONObject().put("role", it.role).put("content", it.content))
+    }
+    val body = JSONObject()
+        .put("model", model)
+        .put("messages", messages)
+        .put("temperature", temperature.coerceIn(0f, 2f).toDouble())
+        .put("top_p", topP.coerceIn(0f, 1f).toDouble())
+        .put("max_tokens", maxTokens.coerceIn(64, 8192))
     val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
         connectTimeout = 20000
