@@ -75,15 +75,22 @@ private fun HuanJingApp() {
     val prefs = remember { context.getSharedPreferences("huanjingai", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
     var tab by remember { mutableIntStateOf(0) }
-    var baseUrl by remember { mutableStateOf(prefs.getString("baseUrl", "https://api.openai.com/v1") ?: "") }
-    var apiKey by remember { mutableStateOf(prefs.getString("apiKey", "") ?: "") }
-    var model by remember { mutableStateOf(prefs.getString("model", "gpt-4o-mini") ?: "") }
+    var primaryBaseUrl by remember { mutableStateOf(prefs.getString("primaryBaseUrl", prefs.getString("baseUrl", "https://api.openai.com/v1")) ?: "") }
+    var primaryApiKey by remember { mutableStateOf(prefs.getString("primaryApiKey", prefs.getString("apiKey", "")) ?: "") }
+    var primaryModel by remember { mutableStateOf(prefs.getString("primaryModel", prefs.getString("model", "gpt-4o-mini")) ?: "") }
+    var backupBaseUrl by remember { mutableStateOf(prefs.getString("backupBaseUrl", "https://api.openai.com/v1") ?: "") }
+    var backupApiKey by remember { mutableStateOf(prefs.getString("backupApiKey", "") ?: "") }
+    var backupModel by remember { mutableStateOf(prefs.getString("backupModel", "gpt-4o-mini") ?: "") }
+    var activeModelSlot by remember { mutableIntStateOf(prefs.getInt("activeModelSlot", 1).coerceIn(1, 2)) }
+    val activeBaseUrl = if (activeModelSlot == 1) primaryBaseUrl else backupBaseUrl
+    val activeApiKey = if (activeModelSlot == 1) primaryApiKey else backupApiKey
+    val activeModel = if (activeModelSlot == 1) primaryModel else backupModel
     var characters by remember { mutableStateOf(loadCharacters(prefs)) }
     var selectedId by remember { mutableStateOf(characters.first().id) }
-    var sessions by remember { mutableStateOf(loadSessions(prefs, characters).let { loaded -> loaded + characters.filter { it.id !in loaded }.associate { it.id to emptyList() } }) }
-    var sessionOwners by remember { mutableStateOf(loadStringMap(prefs, "session_owners") + characters.associate { it.id to it.id }) }
-    var sessionTitles by remember { mutableStateOf(loadStringMap(prefs, "session_titles")) }
-    var activeSessions by remember { mutableStateOf(loadStringMap(prefs, "active_sessions")) }
+    var sessions by remember { mutableStateOf<Map<String, List<ChatMessage>>>(loadSessions(prefs, characters).let { loaded -> loaded + characters.filter { it.id !in loaded }.associate { it.id to emptyList<ChatMessage>() } }) }
+    var sessionOwners by remember { mutableStateOf<Map<String, String>>(loadStringMap(prefs, "session_owners") + characters.associate { it.id to it.id }) }
+    var sessionTitles by remember { mutableStateOf<Map<String, String>>(loadStringMap(prefs, "session_titles")) }
+    var activeSessions by remember { mutableStateOf<Map<String, String>>(loadStringMap(prefs, "active_sessions")) }
     var entries by remember { mutableStateOf(loadWorldBook(prefs)) }
     var worlds by remember { mutableStateOf(loadWorldProjects(prefs)) }
     var selectedWorldId by remember { mutableStateOf(prefs.getString("selected_world_id", "") ?: "") }
@@ -166,7 +173,7 @@ private fun HuanJingApp() {
     fun send() {
         val question = draft.trim()
         if (question.isEmpty() || busy) return
-        if (apiKey.isBlank()) {
+        if (activeApiKey.isBlank()) {
             tab = 3
             status = "请先填写 API Key"
             return
@@ -190,7 +197,7 @@ private fun HuanJingApp() {
         scope.launch {
             try {
                 val answer = withContext(Dispatchers.IO) {
-                    requestAI(baseUrl, apiKey, model, systemPrompt, history)
+                    requestAI(activeBaseUrl, activeApiKey, activeModel, systemPrompt, history)
                 }
                 val latest = sessions[activeThreadId] ?: history
                 saveSessions(sessions + (activeThreadId to (latest + ChatMessage("assistant", answer))))
@@ -205,7 +212,7 @@ private fun HuanJingApp() {
 
     fun regenerate(messageIndex: Int) {
         if (busy || messageIndex !in messages.indices || messages[messageIndex].role != "assistant") return
-        if (apiKey.isBlank()) {
+        if (activeApiKey.isBlank()) {
             tab = 3
             status = "请先填写 API Key"
             return
@@ -222,7 +229,7 @@ private fun HuanJingApp() {
         scope.launch {
             try {
                 val answer = withContext(Dispatchers.IO) {
-                    requestAI(baseUrl, apiKey, model, systemPrompt, history)
+                    requestAI(activeBaseUrl, activeApiKey, activeModel, systemPrompt, history)
                 }
                 val latest = sessions[activeThreadId] ?: history
                 saveSessions(sessions + (activeThreadId to (latest + ChatMessage("assistant", answer))))
@@ -326,6 +333,17 @@ private fun HuanJingApp() {
                             persistThreadMetadata()
                             status = "已删除当前剧情线"
                         }, enabled = !busy) { Text("删除") }
+                    }
+                    Row {
+                        Text("当前模型：", color = Color.LightGray)
+                        var modelMenu by remember { mutableStateOf(false) }
+                        Box {
+                            TextButton(onClick = { modelMenu = true }) { Text(if (activeModelSlot == 1) "主模型" else "备用模型") }
+                            DropdownMenu(expanded = modelMenu, onDismissRequest = { modelMenu = false }) {
+                                DropdownMenuItem(text = { Text("主模型") }, onClick = { activeModelSlot = 1; prefs.edit().putInt("activeModelSlot", 1).apply(); modelMenu = false })
+                                DropdownMenuItem(text = { Text("备用模型") }, onClick = { activeModelSlot = 2; prefs.edit().putInt("activeModelSlot", 2).apply(); modelMenu = false })
+                            }
+                        }
                     }
                     Row {
                         Text("当前世界：", color = Color.LightGray)
@@ -542,22 +560,41 @@ private fun HuanJingApp() {
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text("AI 接口设置", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                    Text("填写 AI 服务商提供的 OpenAI 兼容接口信息。需要有效的 API Key 和模型才能使用云端 AI。",
+                    Text("仅保留两个独立接口：主模型与备用模型。聊天页可随时切换。",
                         color = Color.LightGray, fontSize = 13.sp)
-                    OutlinedTextField(baseUrl, { baseUrl = it }, modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Base URL") }, singleLine = true)
-                    OutlinedTextField(apiKey, { apiKey = it }, modifier = Modifier.fillMaxWidth(),
-                        label = { Text("API Key") }, singleLine = true)
-                    OutlinedTextField(model, { model = it }, modifier = Modifier.fillMaxWidth(),
-                        label = { Text("模型名称") }, singleLine = true)
+                    Text("主模型", color = Color(0xFFB69CFF), fontWeight = FontWeight.Bold)
+                    OutlinedTextField(primaryBaseUrl, { primaryBaseUrl = it }, modifier = Modifier.fillMaxWidth(),
+                        label = { Text("主模型 Base URL") }, singleLine = true)
+                    OutlinedTextField(primaryApiKey, { primaryApiKey = it }, modifier = Modifier.fillMaxWidth(),
+                        label = { Text("主模型 API Key") }, singleLine = true)
+                    OutlinedTextField(primaryModel, { primaryModel = it }, modifier = Modifier.fillMaxWidth(),
+                        label = { Text("主模型名称") }, singleLine = true)
+                    Divider(color = Color.DarkGray)
+                    Text("备用模型", color = Color(0xFF8ED8D0), fontWeight = FontWeight.Bold)
+                    OutlinedTextField(backupBaseUrl, { backupBaseUrl = it }, modifier = Modifier.fillMaxWidth(),
+                        label = { Text("备用模型 Base URL") }, singleLine = true)
+                    OutlinedTextField(backupApiKey, { backupApiKey = it }, modifier = Modifier.fillMaxWidth(),
+                        label = { Text("备用模型 API Key") }, singleLine = true)
+                    OutlinedTextField(backupModel, { backupModel = it }, modifier = Modifier.fillMaxWidth(),
+                        label = { Text("备用模型名称") }, singleLine = true)
                     Button(onClick = {
-                        prefs.edit().putString("baseUrl", baseUrl.trim().trimEnd('/'))
-                            .putString("apiKey", apiKey.trim()).putString("model", model.trim()).apply()
-                        status = "接口设置已保存在本机"
-                    }, modifier = Modifier.fillMaxWidth()) { Text("保存设置") }
+                        prefs.edit()
+                            .putString("primaryBaseUrl", primaryBaseUrl.trim().trimEnd('/'))
+                            .putString("primaryApiKey", primaryApiKey.trim())
+                            .putString("primaryModel", primaryModel.trim())
+                            .putString("backupBaseUrl", backupBaseUrl.trim().trimEnd('/'))
+                            .putString("backupApiKey", backupApiKey.trim())
+                            .putString("backupModel", backupModel.trim())
+                            .putInt("activeModelSlot", activeModelSlot)
+                            .putString("baseUrl", primaryBaseUrl.trim().trimEnd('/'))
+                            .putString("apiKey", primaryApiKey.trim())
+                            .putString("model", primaryModel.trim()).apply()
+                        status = "两个模型配置已保存在本机"
+                    }, modifier = Modifier.fillMaxWidth()) { Text("保存两个模型配置") }
+                    Text("当前使用：${if (activeModelSlot == 1) "主模型" else "备用模型"}", color = Color.LightGray)
                     Text(status, color = Color.Gray, fontSize = 12.sp)
-                    Text("API Key 保存在本机应用配置中。请勿分享包含密钥的应用数据。", color = Color.Gray, fontSize = 12.sp)
-                    Text("幻境AI 0.3.4 · 多剧情线与世界构建", color = Color.Gray, fontSize = 12.sp)
+                    Text("API Key 仅保存在本机应用配置中。请勿分享包含密钥的应用数据。", color = Color.Gray, fontSize = 12.sp)
+                    Text("幻境AI 0.3.5 · 双模型切换", color = Color.Gray, fontSize = 12.sp)
                 }
             }
         }
