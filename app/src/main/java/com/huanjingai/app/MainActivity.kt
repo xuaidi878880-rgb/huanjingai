@@ -362,7 +362,7 @@ private fun HuanJingApp() {
                         Spacer(Modifier.weight(1f))
                         TextButton(onClick = {
                             val newId = UUID.randomUUID().toString()
-                            val opening = selectedCharacter.firstMessage.trim()
+                            val opening = (listOf(selectedCharacter.firstMessage) + selectedCharacter.alternateGreetings).map { it.trim() }.filter { it.isNotEmpty() }.randomOrNull().orEmpty()
                             val openingMessages = if (opening.isNotEmpty()) listOf(ChatMessage("assistant", opening)) else emptyList()
                             sessions = sessions + (newId to openingMessages)
                             sessionOwners = sessionOwners + (newId to selectedCharacter.id)
