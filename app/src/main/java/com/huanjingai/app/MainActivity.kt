@@ -1025,7 +1025,7 @@ private fun HuanJingApp() {
                     }
                     Text("API Key 仅保存在本机应用配置中。请勿分享包含密钥的应用数据。", color = Color.Gray, fontSize = 12.sp)
                     Text("上下文数量只影响发送给 AI 的最近消息，不会删除本地聊天记录。", color = Color.Gray, fontSize = 12.sp)
-                    Text("幻境AI 0.5.0 · 世界书增强与沉浸式主题", color = Color.Gray, fontSize = 12.sp)
+                    Text("幻境AI 0.6.0 · 结构化世界建造", color = Color.Gray, fontSize = 12.sp)
                 }
             }
         }
