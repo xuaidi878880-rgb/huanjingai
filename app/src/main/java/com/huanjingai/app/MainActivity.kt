@@ -67,6 +67,14 @@ private data class WorldEntry(
     val priority: Int = 0,
     val maxChars: Int = 1800
 )
+private data class WorldRecord(
+    val id: String = UUID.randomUUID().toString(),
+    val category: String,
+    val name: String,
+    val summary: String = "",
+    val details: String = "",
+    val tags: List<String> = emptyList()
+)
 private data class WorldProject(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
@@ -82,7 +90,8 @@ private data class WorldProject(
     val creatures: String = "",
     val artifacts: String = "",
     val economy: String = "",
-    val taboos: String = ""
+    val taboos: String = "",
+    val records: List<WorldRecord> = emptyList()
 )
 
 class MainActivity : ComponentActivity() {
@@ -161,6 +170,9 @@ private fun HuanJingApp() {
     var editingEntry by remember { mutableStateOf<WorldEntry?>(null) }
     var showWorldProjectEditor by remember { mutableStateOf(false) }
     var editingWorldProject by remember { mutableStateOf<WorldProject?>(null) }
+    var managingWorldId by remember { mutableStateOf<String?>(null) }
+    var editingWorldRecord by remember { mutableStateOf<WorldRecord?>(null) }
+    var showWorldRecordEditor by remember { mutableStateOf(false) }
     var pendingExport by remember { mutableStateOf("") }
     var pendingChatExport by remember { mutableStateOf("") }
     var pendingBackup by remember { mutableStateOf("") }
