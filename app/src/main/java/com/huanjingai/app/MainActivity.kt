@@ -779,8 +779,21 @@ private fun HuanJingApp() {
                     }
                     Text("当对话内容命中关键词时，条目内容会作为背景信息注入 AI。", color = Color.Gray, fontSize = 12.sp)
                     Spacer(Modifier.height(10.dp))
+                    var worldBookQuery by remember { mutableStateOf("") }
+                    OutlinedTextField(
+                        value = worldBookQuery, onValueChange = { worldBookQuery = it },
+                        modifier = Modifier.fillMaxWidth(), singleLine = true,
+                        label = { Text("搜索名称、关键词或内容") }
+                    )
+                    Text("共 ${entries.size} 条 · 已启用 ${entries.count { it.enabled }} 条 · 优先级高的条目先注入",
+                        color = Color.Gray, fontSize = 11.sp)
+                    Spacer(Modifier.height(6.dp))
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(entries, key = { it.id }) { entry ->
+                        items(entries.filter { entry ->
+                            worldBookQuery.isBlank() || entry.name.contains(worldBookQuery, true) ||
+                                entry.keys.any { it.contains(worldBookQuery, true) } ||
+                                entry.content.contains(worldBookQuery, true)
+                        }.sortedByDescending { it.priority }, key = { it.id }) { entry ->
                             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF25253A))) {
                                 Column(Modifier.fillMaxWidth().padding(14.dp)) {
                                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -791,6 +804,8 @@ private fun HuanJingApp() {
                                         })
                                     }
                                     Text("关键词：${entry.keys.joinToString("、")}", color = Color(0xFFB69CFF), fontSize = 12.sp)
+                                    Text("优先级 ${entry.priority} · ${entry.matchMode} · ${if (entry.caseSensitive) "区分大小写" else "忽略大小写"} · 注入上限 ${entry.maxChars} 字",
+                                        color = Color.Gray, fontSize = 10.sp)
                                     Text(entry.content, color = Color.LightGray, fontSize = 12.sp, maxLines = 3)
                                     TextButton(onClick = { editingEntry = entry; showWorldEditor = true }) { Text("编辑条目") }
                                 }
@@ -1083,6 +1098,10 @@ private fun WorldEntryDialog(
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var keys by remember { mutableStateOf(initial?.keys?.joinToString(", ") ?: "") }
     var content by remember { mutableStateOf(initial?.content ?: "") }
+    var matchMode by remember { mutableStateOf(initial?.matchMode ?: "包含") }
+    var caseSensitive by remember { mutableStateOf(initial?.caseSensitive ?: false) }
+    var priorityText by remember { mutableStateOf((initial?.priority ?: 0).toString()) }
+    var maxCharsText by remember { mutableStateOf((initial?.maxChars ?: 1800).toString()) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial == null) "新建世界书条目" else "编辑世界书条目") },
@@ -1091,6 +1110,23 @@ private fun WorldEntryDialog(
                 OutlinedTextField(name, { name = it }, label = { Text("条目名称") }, singleLine = true)
                 OutlinedTextField(keys, { keys = it }, label = { Text("触发关键词（逗号分隔）") }, minLines = 2)
                 OutlinedTextField(content, { content = it }, label = { Text("注入内容") }, minLines = 4)
+                Text("关键词匹配方式", color = Color.Gray, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("包含", "整词", "精确").forEach { mode ->
+                        FilterChip(selected = matchMode == mode, onClick = { matchMode = mode }, label = { Text(mode) })
+                    }
+                }
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("区分大小写")
+                        Text("关闭时忽略英文字母大小写", color = Color.Gray, fontSize = 11.sp)
+                    }
+                    Switch(checked = caseSensitive, onCheckedChange = { caseSensitive = it })
+                }
+                OutlinedTextField(priorityText, { priorityText = it.filter { ch -> ch == '-' || ch.isDigit() }.take(4) },
+                    label = { Text("触发优先级（-999 至 999）") }, singleLine = true)
+                OutlinedTextField(maxCharsText, { maxCharsText = it.filter(Char::isDigit).take(5) },
+                    label = { Text("最大注入字符数（100 至 12000）") }, singleLine = true)
             }
         },
         confirmButton = {
@@ -1098,8 +1134,12 @@ private fun WorldEntryDialog(
                 if (name.isNotBlank() && keys.isNotBlank() && content.isNotBlank()) onSave(WorldEntry(
                     id = initial?.id ?: UUID.randomUUID().toString(),
                     name = name.trim(),
-                    keys = keys.split(",", "，").map { it.trim() }.filter { it.isNotEmpty() },
-                    content = content
+                    keys = keys.split(",", "，", "\n").map { it.trim() }.filter { it.isNotEmpty() },
+                    content = content,
+                    matchMode = matchMode,
+                    caseSensitive = caseSensitive,
+                    priority = priorityText.toIntOrNull()?.coerceIn(-999, 999) ?: 0,
+                    maxChars = maxCharsText.toIntOrNull()?.coerceIn(100, 12000) ?: 1800
                 ))
             }) { Text("保存") }
         },
@@ -1365,7 +1405,11 @@ private fun parseCharacterBundle(raw: String): Pair<CharacterCard, List<WorldEnt
             name = ext?.optString("entry_name")?.takeIf { !it.isNullOrBlank() } ?: "导入世界书条目 ${index + 1}",
             keys = keys,
             content = body,
-            enabled = item.optBoolean("enabled", ext?.optBoolean("enabled", true) ?: true)
+            enabled = item.optBoolean("enabled", ext?.optBoolean("enabled", true) ?: true),
+            matchMode = ext?.optString("match_mode")?.takeIf { it in listOf("包含", "整词", "精确") } ?: "包含",
+            caseSensitive = ext?.optBoolean("case_sensitive", false) ?: false,
+            priority = ext?.optInt("priority", 0)?.coerceIn(-999, 999) ?: 0,
+            maxChars = ext?.optInt("max_chars", 1800)?.coerceIn(100, 12000) ?: 1800
         )
     }
     return card to importedEntries
@@ -1375,8 +1419,10 @@ private fun exportCharacterCard(card: CharacterCard, worldEntries: List<WorldEnt
     val entries = JSONArray()
     worldEntries.forEachIndexed { index, entry ->
         entries.put(JSONObject().put("keys", JSONArray(entry.keys)).put("content", entry.content)
-            .put("extensions", JSONObject().put("entry_name", entry.name).put("enabled", entry.enabled))
-            .put("enabled", entry.enabled).put("insertion_order", index))
+            .put("extensions", JSONObject().put("entry_name", entry.name).put("enabled", entry.enabled)
+                .put("match_mode", entry.matchMode).put("case_sensitive", entry.caseSensitive)
+                .put("priority", entry.priority).put("max_chars", entry.maxChars))
+            .put("enabled", entry.enabled).put("insertion_order", index).put("priority", entry.priority))
     }
     val data = JSONObject()
         .put("name", card.name).put("description", card.description)
