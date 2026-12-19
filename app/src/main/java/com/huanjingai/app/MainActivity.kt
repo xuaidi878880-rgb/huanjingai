@@ -823,6 +823,16 @@ private fun HuanJingApp() {
                                     }
                                     Text(character.description.ifBlank { character.personality.ifBlank { "尚未填写角色简介" } },
                                         color = Color.LightGray, fontSize = 12.sp, maxLines = 2)
+                                    if (character.tags.isNotEmpty()) {
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            items(character.tags) { tag ->
+                                                Surface(color = Color(0xFF39334F), shape = RoundedCornerShape(50)) {
+                                                    Text(tag, modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                                        color = Color(0xFFD4C6FF), fontSize = 10.sp)
+                                                }
+                                            }
+                                        }
+                                    }
                                     Row {
                                         TextButton(onClick = { selectedId = character.id; tab = 0 }) { Text("开始对话") }
                                         if (characters.size > 1) TextButton(onClick = {
