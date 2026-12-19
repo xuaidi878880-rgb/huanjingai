@@ -38,7 +38,8 @@ private data class CharacterCard(
     val exampleDialogue: String = "",
     val systemPrompt: String = "",
     val creatorNotes: String = "",
-    val tags: List<String> = emptyList()
+    val tags: List<String> = emptyList(),
+    val longMemory: String = ""
 )
 private data class WorldEntry(
     val id: String = UUID.randomUUID().toString(),
@@ -46,6 +47,17 @@ private data class WorldEntry(
     val keys: List<String>,
     val content: String,
     val enabled: Boolean = true
+)
+private data class WorldProject(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val genre: String = "",
+    val premise: String = "",
+    val rules: String = "",
+    val locations: String = "",
+    val factions: String = "",
+    val timeline: String = "",
+    val notes: String = ""
 )
 
 class MainActivity : ComponentActivity() {
@@ -69,6 +81,8 @@ private fun HuanJingApp() {
     var selectedId by remember { mutableStateOf(characters.first().id) }
     var sessions by remember { mutableStateOf(loadSessions(prefs, characters)) }
     var entries by remember { mutableStateOf(loadWorldBook(prefs)) }
+    var worlds by remember { mutableStateOf(loadWorldProjects(prefs)) }
+    var selectedWorldId by remember { mutableStateOf(prefs.getString("selected_world_id", "") ?: "") }
     var draft by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("请在设置中填写可用的 AI 接口") }
@@ -76,9 +90,12 @@ private fun HuanJingApp() {
     var editingCharacter by remember { mutableStateOf<CharacterCard?>(null) }
     var showWorldEditor by remember { mutableStateOf(false) }
     var editingEntry by remember { mutableStateOf<WorldEntry?>(null) }
+    var showWorldProjectEditor by remember { mutableStateOf(false) }
+    var editingWorldProject by remember { mutableStateOf<WorldProject?>(null) }
     var pendingExport by remember { mutableStateOf("") }
 
     val selectedCharacter = characters.firstOrNull { it.id == selectedId } ?: characters.first()
+    val selectedWorld = worlds.firstOrNull { it.id == selectedWorldId }
     val messages = sessions[selectedCharacter.id] ?: emptyList()
 
     fun saveSessions(next: Map<String, List<ChatMessage>>) {
@@ -93,6 +110,14 @@ private fun HuanJingApp() {
     fun saveEntries(next: List<WorldEntry>) {
         entries = next
         prefs.edit().putString("world_book", worldBookToJson(next).toString()).apply()
+    }
+    fun saveWorldProjects(next: List<WorldProject>) {
+        worlds = next
+        prefs.edit().putString("world_projects", worldProjectsToJson(next).toString()).apply()
+        if (next.none { it.id == selectedWorldId }) {
+            selectedWorldId = next.firstOrNull()?.id ?: ""
+            prefs.edit().putString("selected_world_id", selectedWorldId).apply()
+        }
     }
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -144,7 +169,7 @@ private fun HuanJingApp() {
                     history.takeLast(8).any { it.content.contains(key, true) })
             }
         }
-        val systemPrompt = buildSystemPrompt(selectedCharacter, activeEntries)
+        val systemPrompt = buildSystemPrompt(selectedCharacter, activeEntries, selectedWorld)
         scope.launch {
             try {
                 val answer = withContext(Dispatchers.IO) {
@@ -188,6 +213,7 @@ private fun HuanJingApp() {
                     NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Text("聊") }, label = { Text("对话") })
                     NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Text("人") }, label = { Text("角色") })
                     NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Text("书") }, label = { Text("世界书") })
+                    NavigationBarItem(selected = tab == 4, onClick = { tab = 4 }, icon = { Text("境") }, label = { Text("世界") })
                     NavigationBarItem(selected = tab == 3, onClick = { tab = 3 }, icon = { Text("设") }, label = { Text("设置") })
                 }
             }
@@ -213,6 +239,27 @@ private fun HuanJingApp() {
                             saveSessions(sessions + (selectedCharacter.id to emptyList()))
                             status = "当前角色的对话已清空"
                         }) { Text("清空") }
+                    }
+                    Row {
+                        Text("当前世界：", color = Color.LightGray)
+                        var worldMenu by remember { mutableStateOf(false) }
+                        Box {
+                            TextButton(onClick = { worldMenu = true }) { Text(selectedWorld?.name ?: "不绑定世界") }
+                            DropdownMenu(expanded = worldMenu, onDismissRequest = { worldMenu = false }) {
+                                DropdownMenuItem(text = { Text("不绑定世界") }, onClick = {
+                                    selectedWorldId = ""
+                                    prefs.edit().putString("selected_world_id", "").apply()
+                                    worldMenu = false
+                                })
+                                worlds.forEach { world ->
+                                    DropdownMenuItem(text = { Text(world.name) }, onClick = {
+                                        selectedWorldId = world.id
+                                        prefs.edit().putString("selected_world_id", world.id).apply()
+                                        worldMenu = false
+                                    })
+                                }
+                            }
+                        }
                     }
                     LazyColumn(
                         modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -343,6 +390,49 @@ private fun HuanJingApp() {
                         )
                     }
                 }
+                4 -> Column(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text("世界建造器", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.weight(1f))
+                        Button(onClick = { editingWorldProject = null; showWorldProjectEditor = true }) { Text("＋ 创建世界") }
+                    }
+                    Text("建立独立世界观，并在对话中选择世界，将设定注入 AI 上下文。", color = Color.Gray, fontSize = 12.sp)
+                    Spacer(Modifier.height(10.dp))
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(worlds, key = { it.id }) { world ->
+                            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF25253A))) {
+                                Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                        Text(world.name, color = Color.White, fontWeight = FontWeight.Bold)
+                                        Spacer(Modifier.weight(1f))
+                                        TextButton(onClick = { selectedWorldId = world.id; prefs.edit().putString("selected_world_id", world.id).apply(); tab = 0 }) { Text("用于对话") }
+                                        TextButton(onClick = { editingWorldProject = world; showWorldProjectEditor = true }) { Text("编辑") }
+                                    }
+                                    Text(world.genre.ifBlank { "未设置题材" }, color = Color(0xFFB69CFF), fontSize = 12.sp)
+                                    Text(world.premise.ifBlank { "尚未填写世界概述" }, color = Color.LightGray, maxLines = 3, fontSize = 12.sp)
+                                    Text("规则 ${world.rules.length} 字 · 地点 ${world.locations.length} 字 · 势力 ${world.factions.length} 字", color = Color.Gray, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                    if (showWorldProjectEditor) {
+                        WorldProjectEditorDialog(
+                            initial = editingWorldProject,
+                            onDismiss = { showWorldProjectEditor = false },
+                            onSave = { world ->
+                                val next = if (editingWorldProject == null) worlds + world
+                                    else worlds.map { if (it.id == world.id) world else it }
+                                saveWorldProjects(next)
+                                showWorldProjectEditor = false
+                                status = "世界设定已保存"
+                            },
+                            onDelete = {
+                                editingWorldProject?.let { saveWorldProjects(worlds.filterNot { item -> item.id == it.id }) }
+                                showWorldProjectEditor = false
+                            }
+                        )
+                    }
+                }
                 else -> Column(
                     Modifier.fillMaxSize().padding(padding).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -384,6 +474,7 @@ private fun CharacterEditorDialog(
     var examples by remember { mutableStateOf(initial?.exampleDialogue ?: "") }
     var prompt by remember { mutableStateOf(initial?.systemPrompt ?: "") }
     var notes by remember { mutableStateOf(initial?.creatorNotes ?: "") }
+    var memory by remember { mutableStateOf(initial?.longMemory ?: "") }
     var tags by remember { mutableStateOf(initial?.tags?.joinToString(", ") ?: "") }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -398,6 +489,7 @@ private fun CharacterEditorDialog(
                 item { OutlinedTextField(examples, { examples = it }, label = { Text("示例对话") }, minLines = 2) }
                 item { OutlinedTextField(prompt, { prompt = it }, label = { Text("额外系统指令") }, minLines = 2) }
                 item { OutlinedTextField(notes, { notes = it }, label = { Text("创作者备注") }, minLines = 2) }
+                item { OutlinedTextField(memory, { memory = it }, label = { Text("长期记忆（持续影响角色行为）") }, minLines = 3) }
                 item { OutlinedTextField(tags, { tags = it }, label = { Text("标签（逗号分隔）") }, singleLine = true) }
             }
         },
@@ -408,7 +500,8 @@ private fun CharacterEditorDialog(
                     name = name.trim(), description = description, personality = personality,
                     scenario = scenario, firstMessage = first, exampleDialogue = examples,
                     systemPrompt = prompt, creatorNotes = notes,
-                    tags = tags.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                    tags = tags.split(",").map { it.trim() }.filter { it.isNotEmpty() },
+                    longMemory = memory
                 ))
             }) { Text("保存") }
         },
@@ -455,7 +548,55 @@ private fun WorldEntryDialog(
     )
 }
 
-private fun buildSystemPrompt(card: CharacterCard, entries: List<WorldEntry>): String {
+@Composable
+private fun WorldProjectEditorDialog(
+    initial: WorldProject?,
+    onDismiss: () -> Unit,
+    onSave: (WorldProject) -> Unit,
+    onDelete: () -> Unit
+) {
+    var name by remember { mutableStateOf(initial?.name ?: "") }
+    var genre by remember { mutableStateOf(initial?.genre ?: "") }
+    var premise by remember { mutableStateOf(initial?.premise ?: "") }
+    var rules by remember { mutableStateOf(initial?.rules ?: "") }
+    var locations by remember { mutableStateOf(initial?.locations ?: "") }
+    var factions by remember { mutableStateOf(initial?.factions ?: "") }
+    var timeline by remember { mutableStateOf(initial?.timeline ?: "") }
+    var notes by remember { mutableStateOf(initial?.notes ?: "") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "创建世界" else "编辑世界") },
+        text = {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.heightIn(max = 540.dp)) {
+                item { OutlinedTextField(name, { name = it }, label = { Text("世界名称 *") }, singleLine = true) }
+                item { OutlinedTextField(genre, { genre = it }, label = { Text("题材 / 风格") }, singleLine = true) }
+                item { OutlinedTextField(premise, { premise = it }, label = { Text("世界概述 / 核心设定") }, minLines = 3) }
+                item { OutlinedTextField(rules, { rules = it }, label = { Text("世界运行规则 / 力量体系") }, minLines = 3) }
+                item { OutlinedTextField(locations, { locations = it }, label = { Text("地点 / 地理 / 地图描述") }, minLines = 3) }
+                item { OutlinedTextField(factions, { factions = it }, label = { Text("势力 / 组织 / 种族") }, minLines = 3) }
+                item { OutlinedTextField(timeline, { timeline = it }, label = { Text("历史 / 年表 / 重大事件") }, minLines = 3) }
+                item { OutlinedTextField(notes, { notes = it }, label = { Text("补充设定 / 创作备注") }, minLines = 3) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (name.isNotBlank()) onSave(WorldProject(
+                    id = initial?.id ?: UUID.randomUUID().toString(),
+                    name = name.trim(), genre = genre, premise = premise, rules = rules,
+                    locations = locations, factions = factions, timeline = timeline, notes = notes
+                ))
+            }) { Text("保存世界") }
+        },
+        dismissButton = {
+            Row {
+                if (initial != null) TextButton(onClick = onDelete) { Text("删除") }
+                TextButton(onClick = onDismiss) { Text("取消") }
+            }
+        }
+    )
+}
+
+private fun buildSystemPrompt(card: CharacterCard, entries: List<WorldEntry>, world: WorldProject? = null): String {
     return buildString {
         appendLine("你正在扮演以下角色。请保持人设一致，优先使用自然、生动的对话。")
         appendLine("角色名称：${card.name}")
@@ -464,7 +605,19 @@ private fun buildSystemPrompt(card: CharacterCard, entries: List<WorldEntry>): S
         if (card.scenario.isNotBlank()) appendLine("背景与场景：${card.scenario}")
         if (card.exampleDialogue.isNotBlank()) appendLine("示例对话：${card.exampleDialogue}")
         if (card.creatorNotes.isNotBlank()) appendLine("创作者备注：${card.creatorNotes}")
+        if (card.longMemory.isNotBlank()) appendLine("\n【角色长期记忆】\n${card.longMemory}\n请在后续互动中保持这些记忆的一致性。")
         if (card.systemPrompt.isNotBlank()) appendLine("额外指令：${card.systemPrompt}")
+        if (world != null) {
+            appendLine("\n【当前故事世界：${world.name}】")
+            if (world.genre.isNotBlank()) appendLine("题材风格：${world.genre}")
+            if (world.premise.isNotBlank()) appendLine("世界概述：${world.premise}")
+            if (world.rules.isNotBlank()) appendLine("世界规则与力量体系：${world.rules}")
+            if (world.locations.isNotBlank()) appendLine("地点与地理：${world.locations}")
+            if (world.factions.isNotBlank()) appendLine("势力与组织：${world.factions}")
+            if (world.timeline.isNotBlank()) appendLine("历史与事件：${world.timeline}")
+            if (world.notes.isNotBlank()) appendLine("补充设定：${world.notes}")
+            appendLine("请严格遵守以上世界设定，避免擅自修改已确立的事实。")
+        }
         if (entries.isNotEmpty()) {
             appendLine("\n以下世界书内容因关键词命中而生效，请作为故事背景参考：")
             entries.forEach { appendLine("\n【${it.name}】\n${it.content}") }
@@ -502,7 +655,8 @@ private fun charactersToJson(cards: List<CharacterCard>): JSONArray = JSONArray(
         .put("description", card.description).put("personality", card.personality)
         .put("scenario", card.scenario).put("first_mes", card.firstMessage)
         .put("mes_example", card.exampleDialogue).put("system_prompt", card.systemPrompt)
-        .put("creator_notes", card.creatorNotes).put("tags", JSONArray(card.tags))) }
+        .put("creator_notes", card.creatorNotes).put("tags", JSONArray(card.tags))
+        .put("long_memory", card.longMemory)) }
 }
 
 private fun loadCharacters(prefs: android.content.SharedPreferences): List<CharacterCard> {
@@ -529,7 +683,8 @@ private fun parseCharacterArray(array: JSONArray): List<CharacterCard> = (0 unti
         scenario = o.optString("scenario"), firstMessage = o.optString("first_mes"),
         exampleDialogue = o.optString("mes_example"), systemPrompt = o.optString("system_prompt"),
         creatorNotes = o.optString("creator_notes"),
-        tags = jsonArrayStrings(o.optJSONArray("tags"))
+        tags = jsonArrayStrings(o.optJSONArray("tags")),
+        longMemory = o.optString("long_memory")
     )
 }
 
@@ -577,7 +732,7 @@ private fun exportCharacterCard(card: CharacterCard, worldEntries: List<WorldEnt
         .put("personality", card.personality).put("scenario", card.scenario)
         .put("first_mes", card.firstMessage).put("mes_example", card.exampleDialogue)
         .put("system_prompt", card.systemPrompt).put("creator_notes", card.creatorNotes)
-        .put("tags", JSONArray(card.tags))
+        .put("tags", JSONArray(card.tags)).put("long_memory", card.longMemory)
         .put("character_book", JSONObject().put("name", "${card.name} 世界书").put("entries", entries))
     return JSONObject().put("spec", "chara_card_v2").put("spec_version", "2.0").put("data", data).toString(2)
 }
@@ -622,6 +777,28 @@ private fun worldBookToJson(entries: List<WorldEntry>): JSONArray = JSONArray().
     entries.forEach { put(JSONObject().put("id", it.id).put("name", it.name)
         .put("keys", JSONArray(it.keys)).put("content", it.content).put("enabled", it.enabled)) }
 }
+
+private fun worldProjectsToJson(worlds: List<WorldProject>): JSONArray = JSONArray().apply {
+    worlds.forEach { world ->
+        put(JSONObject().put("id", world.id).put("name", world.name).put("genre", world.genre)
+            .put("premise", world.premise).put("rules", world.rules).put("locations", world.locations)
+            .put("factions", world.factions).put("timeline", world.timeline).put("notes", world.notes))
+    }
+}
+
+private fun loadWorldProjects(prefs: android.content.SharedPreferences): List<WorldProject> = try {
+    val array = JSONArray(prefs.getString("world_projects", "[]"))
+    (0 until array.length()).map { i ->
+        val o = array.getJSONObject(i)
+        WorldProject(
+            id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
+            name = o.optString("name", "未命名世界"), genre = o.optString("genre"),
+            premise = o.optString("premise"), rules = o.optString("rules"),
+            locations = o.optString("locations"), factions = o.optString("factions"),
+            timeline = o.optString("timeline"), notes = o.optString("notes")
+        )
+    }
+} catch (_: Exception) { emptyList() }
 
 private fun loadWorldBook(prefs: android.content.SharedPreferences): List<WorldEntry> = try {
     val array = JSONArray(prefs.getString("world_book", "[]"))
