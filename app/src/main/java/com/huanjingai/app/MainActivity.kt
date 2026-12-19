@@ -1313,14 +1313,14 @@ private fun createHuanjingBackup(context: Context, root: JSONObject): File {
             val original = card.optString(key)
             if (original.isNotBlank()) {
                 val archivePath = addBackupImage(context, original, images)
-                if (archivePath != null) card.put(key, "hjbackup://$archivePath")
+                card.put(key, "hjbackup://$archivePath")
             }
         }
     }
     val wallpaper = data.optString("chat_wallpaper_uri")
     if (wallpaper.isNotBlank()) {
         val archivePath = addBackupImage(context, wallpaper, images)
-        if (archivePath != null) data.put("chat_wallpaper_uri", "hjbackup://$archivePath")
+        data.put("chat_wallpaper_uri", "hjbackup://$archivePath")
     }
     val target = File(context.cacheDir, "huanjingai-backup-${System.currentTimeMillis()}.zip")
     ZipOutputStream(BufferedOutputStream(FileOutputStream(target))).use { zip ->
@@ -1338,8 +1338,8 @@ private fun createHuanjingBackup(context: Context, root: JSONObject): File {
     return target
 }
 
-private fun addBackupImage(context: Context, uriText: String, images: MutableMap<String, String>): String? {
-    return try {
+private fun addBackupImage(context: Context, uriText: String, images: MutableMap<String, String>): String {
+    try {
         val uri = Uri.parse(uriText)
         val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
             val out = java.io.ByteArrayOutputStream()
@@ -1349,11 +1349,11 @@ private fun addBackupImage(context: Context, uriText: String, images: MutableMap
                 val count = input.read(buffer)
                 if (count < 0) break
                 total += count
-                if (total > 25 * 1024 * 1024) return null
+                require(total <= 25 * 1024 * 1024) { "图片超过 25 MB，无法加入备份，请先压缩图片" }
                 out.write(buffer, 0, count)
             }
             out.toByteArray()
-        } ?: return null
+        } ?: error("无法读取图片：$uriText。请重新选择该图片后再备份")
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(it) }
         val mime = context.contentResolver.getType(uri).orEmpty()
@@ -1365,9 +1365,11 @@ private fun addBackupImage(context: Context, uriText: String, images: MutableMap
             else -> "img"
         }
         val path = "images/$digest.$ext"
-        if (images.values.none { it == uriText }) images[path] = uriText
-        path
-    } catch (_: Exception) { null }
+        images.putIfAbsent(path, uriText)
+        return path
+    } catch (e: Exception) {
+        throw IllegalStateException("图片备份失败：${e.message ?: "未知错误"}", e)
+    }
 }
 
 private fun readHuanjingBackup(context: Context, uri: Uri): JSONObject {
