@@ -605,6 +605,25 @@ private fun HuanJingApp() {
                         maxLines = 2,
                         textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp)
                     )
+                    val scenePresets = listOf(
+                        "日常" to "当前为日常互动场景。保持人物关系与生活细节连续，避免无故引入重大冲突。",
+                        "夜晚" to "当前为夜间场景。注意光线、声音、温度与人物的细微动作，维持安静或紧张的氛围。",
+                        "旅途" to "当前处于旅途之中。结合沿途环境、路程变化、同行者状态与途中遭遇推进互动。",
+                        "战斗" to "当前为战斗场景。清晰描写双方位置、动作、攻防结果与环境影响，遵守既定能力规则，不替用户决定行动。",
+                        "探索" to "当前为探索场景。突出可观察线索、空间结构、潜在风险与可供用户选择的行动方向。"
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(scenePresets) { (name, preset) ->
+                            AssistChip(
+                                onClick = {
+                                    sceneDraft = preset
+                                    sceneNotes = sceneNotes + (activeThreadId to preset)
+                                    prefs.edit().putString("thread_scene_notes", JSONObject(sceneNotes).toString()).apply()
+                                },
+                                label = { Text(name) }
+                            )
+                        }
+                    }
                     Row {
                         Text("当前模型：", color = Color.LightGray)
                         var modelMenu by remember { mutableStateOf(false) }
