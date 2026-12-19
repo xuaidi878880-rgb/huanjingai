@@ -48,6 +48,8 @@ private data class WorldEntry(
     val content: String,
     val enabled: Boolean = true
 )
+private data class NovelProject(val id: String = UUID.randomUUID().toString(), val title: String, val premise: String = "", val outline: String = "", val cast: String = "", val chapters: String = "")
+
 private data class WorldProject(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
@@ -82,6 +84,9 @@ private fun HuanJingApp() {
     var sessions by remember { mutableStateOf(loadSessions(prefs, characters)) }
     var entries by remember { mutableStateOf(loadWorldBook(prefs)) }
     var worlds by remember { mutableStateOf(loadWorldProjects(prefs)) }
+    var novels by remember { mutableStateOf(loadNovelProjects(prefs)) }
+    var showNovelEditor by remember { mutableStateOf(false) }
+    var editingNovel by remember { mutableStateOf<NovelProject?>(null) }
     var selectedWorldId by remember { mutableStateOf(prefs.getString("selected_world_id", "") ?: "") }
     var draft by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -111,6 +116,11 @@ private fun HuanJingApp() {
         entries = next
         prefs.edit().putString("world_book", worldBookToJson(next).toString()).apply()
     }
+    fun saveNovelProjects(next: List<NovelProject>) {
+        novels = next
+        prefs.edit().putString("novel_projects", novelProjectsToJson(next).toString()).apply()
+    }
+
     fun saveWorldProjects(next: List<WorldProject>) {
         worlds = next
         prefs.edit().putString("world_projects", worldProjectsToJson(next).toString()).apply()
@@ -214,6 +224,7 @@ private fun HuanJingApp() {
                     NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Text("人") }, label = { Text("角色") })
                     NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Text("书") }, label = { Text("世界书") })
                     NavigationBarItem(selected = tab == 4, onClick = { tab = 4 }, icon = { Text("境") }, label = { Text("世界") })
+                    NavigationBarItem(selected = tab == 5, onClick = { tab = 5 }, icon = { Text("文") }, label = { Text("小说") })
                     NavigationBarItem(selected = tab == 3, onClick = { tab = 3 }, icon = { Text("设") }, label = { Text("设置") })
                 }
             }
@@ -433,6 +444,36 @@ private fun HuanJingApp() {
                         )
                     }
                 }
+                5 -> Column(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text("小说创作工坊", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.weight(1f))
+                        Button(onClick = { editingNovel = null; showNovelEditor = true }) { Text("＋ 新建作品") }
+                    }
+                    Text("本地保存灵感、故事大纲、人物表与章节正文。", color = Color.Gray, fontSize = 12.sp)
+                    Spacer(Modifier.height(10.dp))
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(novels, key = { it.id }) { novel ->
+                            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF25253A))) {
+                                Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                        Text(novel.title, color = Color.White, fontWeight = FontWeight.Bold)
+                                        Spacer(Modifier.weight(1f))
+                                        TextButton(onClick = { editingNovel = novel; showNovelEditor = true }) { Text("编辑") }
+                                        TextButton(onClick = { saveNovelProjects(novels.filterNot { it.id == novel.id }); status = "作品已删除" }) { Text("删除") }
+                                    }
+                                    Text(novel.premise.ifBlank { "尚未填写作品简介" }, color = Color.LightGray, maxLines = 3, fontSize = 12.sp)
+                                    Text("大纲 ${novel.outline.length} 字 · 人物 ${novel.cast.length} 字 · 正文 ${novel.chapters.length} 字", color = Color.Gray, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                        if (novels.isEmpty()) item { Text("还没有作品。创建一个作品，开始整理你的故事。", color = Color.LightGray) }
+                    }
+                    if (showNovelEditor) NovelProjectEditorDialog(initial = editingNovel, onDismiss = { showNovelEditor = false }, onSave = { novel ->
+                        val next = if (editingNovel == null) novels + novel else novels.map { if (it.id == novel.id) novel else it }
+                        saveNovelProjects(next); showNovelEditor = false; status = "作品已保存"
+                    })
+                }
                 else -> Column(
                     Modifier.fillMaxSize().padding(padding).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -546,6 +587,24 @@ private fun WorldEntryDialog(
             }
         }
     )
+}
+
+@Composable
+private fun NovelProjectEditorDialog(initial: NovelProject?, onDismiss: () -> Unit, onSave: (NovelProject) -> Unit) {
+    var title by remember { mutableStateOf(initial?.title ?: "") }
+    var premise by remember { mutableStateOf(initial?.premise ?: "") }
+    var outline by remember { mutableStateOf(initial?.outline ?: "") }
+    var cast by remember { mutableStateOf(initial?.cast ?: "") }
+    var chapters by remember { mutableStateOf(initial?.chapters ?: "") }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(if (initial == null) "新建小说作品" else "编辑小说作品") }, text = {
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.heightIn(max = 540.dp)) {
+            item { OutlinedTextField(title, { title = it }, label = { Text("作品名称 *") }, singleLine = true) }
+            item { OutlinedTextField(premise, { premise = it }, label = { Text("灵感 / 故事简介") }, minLines = 3) }
+            item { OutlinedTextField(outline, { outline = it }, label = { Text("故事大纲") }, minLines = 4) }
+            item { OutlinedTextField(cast, { cast = it }, label = { Text("人物设定 / 关系") }, minLines = 4) }
+            item { OutlinedTextField(chapters, { chapters = it }, label = { Text("章节正文 / 草稿") }, minLines = 6) }
+        }
+    }, confirmButton = { TextButton(onClick = { if (title.isNotBlank()) onSave(NovelProject(id = initial?.id ?: UUID.randomUUID().toString(), title = title.trim(), premise = premise, outline = outline, cast = cast, chapters = chapters)) }) { Text("保存作品") } }, dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } })
 }
 
 @Composable
@@ -777,6 +836,14 @@ private fun worldBookToJson(entries: List<WorldEntry>): JSONArray = JSONArray().
     entries.forEach { put(JSONObject().put("id", it.id).put("name", it.name)
         .put("keys", JSONArray(it.keys)).put("content", it.content).put("enabled", it.enabled)) }
 }
+
+private fun novelProjectsToJson(novels: List<NovelProject>): JSONArray = JSONArray().apply {
+    novels.forEach { item -> put(JSONObject().put("id", item.id).put("title", item.title).put("premise", item.premise).put("outline", item.outline).put("cast", item.cast).put("chapters", item.chapters)) }
+}
+private fun loadNovelProjects(prefs: android.content.SharedPreferences): List<NovelProject> = try {
+    val array = JSONArray(prefs.getString("novel_projects", "[]"))
+    (0 until array.length()).map { i -> val o = array.getJSONObject(i); NovelProject(id = o.optString("id").ifBlank { UUID.randomUUID().toString() }, title = o.optString("title", "未命名作品"), premise = o.optString("premise"), outline = o.optString("outline"), cast = o.optString("cast"), chapters = o.optString("chapters")) }
+} catch (_: Exception) { emptyList() }
 
 private fun worldProjectsToJson(worlds: List<WorldProject>): JSONArray = JSONArray().apply {
     worlds.forEach { world ->
