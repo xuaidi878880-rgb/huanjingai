@@ -54,7 +54,8 @@ private data class CharacterCard(
     val characterGoal: String = "",
     val postHistoryInstructions: String = "",
     val alternateGreetings: List<String> = emptyList(),
-    val avatarUri: String = ""
+    val avatarUri: String = "",
+    val coverUri: String = ""
 )
 private data class WorldEntry(
     val id: String = UUID.randomUUID().toString(),
@@ -1596,7 +1597,7 @@ private fun charactersToJson(cards: List<CharacterCard>): JSONArray = JSONArray(
         .put("speech_style", card.speechStyle).put("relationship", card.relationship)
         .put("character_goal", card.characterGoal).put("post_history_instructions", card.postHistoryInstructions)
         .put("alternate_greetings", JSONArray(card.alternateGreetings))
-        .put("avatar_uri", card.avatarUri)) }
+        .put("avatar_uri", card.avatarUri).put("cover_uri", card.coverUri)) }
 }
 
 private fun loadCharacters(prefs: android.content.SharedPreferences): List<CharacterCard> {
@@ -1630,7 +1631,8 @@ private fun parseCharacterArray(array: JSONArray): List<CharacterCard> = (0 unti
         characterGoal = o.optString("character_goal"),
         postHistoryInstructions = o.optString("post_history_instructions"),
         alternateGreetings = jsonArrayStrings(o.optJSONArray("alternate_greetings")),
-        avatarUri = o.optString("avatar_uri")
+        avatarUri = o.optString("avatar_uri"),
+        coverUri = o.optString("cover_uri")
     )
 }
 
@@ -1652,7 +1654,8 @@ private fun parseCharacterBundle(raw: String): Pair<CharacterCard, List<WorldEnt
         characterGoal = data.optString("character_goal"),
         postHistoryInstructions = data.optString("post_history_instructions"),
         alternateGreetings = jsonArrayStrings(data.optJSONArray("alternate_greetings")),
-        avatarUri = data.optString("avatar_uri")
+        avatarUri = data.optString("avatar_uri"),
+        coverUri = data.optString("cover_uri")
     )
     val book = data.optJSONObject("character_book")
     val array = book?.optJSONArray("entries") ?: JSONArray()
@@ -1694,7 +1697,7 @@ private fun exportCharacterCard(card: CharacterCard, worldEntries: List<WorldEnt
         .put("speech_style", card.speechStyle).put("relationship", card.relationship)
         .put("character_goal", card.characterGoal).put("post_history_instructions", card.postHistoryInstructions)
         .put("alternate_greetings", JSONArray(card.alternateGreetings))
-        .put("avatar_uri", card.avatarUri)
+        .put("avatar_uri", card.avatarUri).put("cover_uri", card.coverUri)
         .put("character_book", JSONObject().put("name", "${card.name} 世界书").put("entries", entries))
     return JSONObject().put("spec", "chara_card_v2").put("spec_version", "2.0").put("data", data).toString(2)
 }
