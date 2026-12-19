@@ -1346,6 +1346,103 @@ private fun WorldProjectEditorDialog(
     )
 }
 
+@Composable
+private fun WorldRecordManagerDialog(
+    world: WorldProject,
+    onDismiss: () -> Unit,
+    onAdd: () -> Unit,
+    onEdit: (WorldRecord) -> Unit
+) {
+    var query by remember(world.id) { mutableStateOf("") }
+    var category by remember(world.id) { mutableStateOf("全部") }
+    val categories = listOf("全部", "人物", "地点", "势力", "历史事件", "规则", "种族", "生物", "物品", "资源", "其他")
+    val filtered = world.records.filter {
+        (category == "全部" || it.category == category) &&
+            (query.isBlank() || it.name.contains(query, true) || it.summary.contains(query, true) ||
+                it.details.contains(query, true) || it.tags.any { tag -> tag.contains(query, true) })
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("${world.name} · 世界档案（${world.records.size}）") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(query, { query = it }, label = { Text("搜索名称、内容或标签") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(categories) { item ->
+                        FilterChip(selected = category == item, onClick = { category = item }, label = { Text(item) })
+                    }
+                }
+                LazyColumn(modifier = Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (filtered.isEmpty()) item { Text("暂无匹配档案。可添加人物、地点、势力、历史事件、规则等独立条目。", color = Color.Gray) }
+                    items(filtered, key = { it.id }) { record ->
+                        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF25253A))) {
+                            Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                    Text(record.name, color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    Text(record.category, color = Color(0xFFB69CFF), fontSize = 11.sp)
+                                }
+                                if (record.summary.isNotBlank()) Text(record.summary, color = Color.LightGray, fontSize = 12.sp, maxLines = 3)
+                                if (record.tags.isNotEmpty()) Text(record.tags.joinToString(" · "), color = Color.Gray, fontSize = 10.sp)
+                                TextButton(onClick = { onEdit(record) }) { Text("编辑档案") }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onAdd) { Text("＋ 新建条目") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } }
+    )
+}
+
+@Composable
+private fun WorldRecordEditorDialog(
+    initial: WorldRecord?,
+    onDismiss: () -> Unit,
+    onSave: (WorldRecord) -> Unit,
+    onDelete: () -> Unit
+) {
+    val categories = listOf("人物", "地点", "势力", "历史事件", "规则", "种族", "生物", "物品", "资源", "其他")
+    var category by remember(initial?.id) { mutableStateOf(initial?.category ?: "人物") }
+    var name by remember(initial?.id) { mutableStateOf(initial?.name ?: "") }
+    var summary by remember(initial?.id) { mutableStateOf(initial?.summary ?: "") }
+    var details by remember(initial?.id) { mutableStateOf(initial?.details ?: "") }
+    var tags by remember(initial?.id) { mutableStateOf(initial?.tags?.joinToString(", ") ?: "") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "新建世界档案" else "编辑世界档案") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState()).heightIn(max = 520.dp)) {
+                Text("档案类型", color = Color.Gray, fontSize = 12.sp)
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    items(categories) { item ->
+                        FilterChip(selected = category == item, onClick = { category = item }, label = { Text(item) })
+                    }
+                }
+                OutlinedTextField(name, { name = it }, label = { Text("名称 *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(summary, { summary = it }, label = { Text("简要摘要") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(details, { details = it }, label = { Text("详细设定 / 事实 / 关系 / 规则") }, minLines = 5, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(tags, { tags = it }, label = { Text("标签（逗号分隔）") }, modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (name.isNotBlank()) onSave(WorldRecord(
+                    id = initial?.id ?: UUID.randomUUID().toString(),
+                    category = category, name = name.trim(), summary = summary.trim(), details = details.trim(),
+                    tags = tags.split(",", "，", "\n").map { it.trim() }.filter { it.isNotEmpty() }
+                ))
+            }) { Text("保存条目") }
+        },
+        dismissButton = {
+            Row {
+                if (initial != null) TextButton(onClick = onDelete) { Text("删除") }
+                TextButton(onClick = onDismiss) { Text("取消") }
+            }
+        }
+    )
+}
+
 private fun createLingerCharacter(): CharacterCard = CharacterCard(
     name = "灵儿",
     description = "灵儿是一位外表约十七八岁的少女，身形轻盈，眉眼清澈，乌黑长发以浅青色玉簪束起。她衣着素雅，袖口绣着细小云纹，身上有淡淡草木清香。她并非全知全能，也不是只会顺从的陪衬，而是有自己判断、情绪、记忆与选择的人。",
