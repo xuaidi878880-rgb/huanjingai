@@ -279,7 +279,17 @@ private fun HuanJingApp() {
                 if (settings.has("autoMemoryEnabled")) editor.putBoolean("autoMemoryEnabled", settings.optBoolean("autoMemoryEnabled", true))
                 editor.apply()
                 characters = loadCharacters(prefs)
-                selectedId = characters.first().id
+                selectedId = data.optString("selected_character_id").takeIf { id -> characters.any { it.id == id } } ?: characters.first().id
+                primaryBaseUrl = prefs.getString("primaryBaseUrl", primaryBaseUrl) ?: primaryBaseUrl
+                primaryModel = prefs.getString("primaryModel", primaryModel) ?: primaryModel
+                backupBaseUrl = prefs.getString("backupBaseUrl", backupBaseUrl) ?: backupBaseUrl
+                backupModel = prefs.getString("backupModel", backupModel) ?: backupModel
+                activeModelSlot = prefs.getInt("activeModelSlot", activeModelSlot)
+                temperatureText = prefs.getFloat("temperature", 0.9f).toString()
+                topPText = prefs.getFloat("topP", 1f).toString()
+                maxTokensText = prefs.getInt("maxTokens", 1200).toString()
+                contextLimitText = prefs.getInt("contextLimit", 24).toString()
+                autoMemoryEnabled = prefs.getBoolean("autoMemoryEnabled", true)
                 sessions = loadSessions(prefs, characters)
                 sessionOwners = loadStringMap(prefs, "session_owners")
                 sessionTitles = loadStringMap(prefs, "session_titles")
@@ -890,6 +900,7 @@ private fun HuanJingApp() {
                                 .put("exported_at", java.time.Instant.now().toString())
                                 .put("data", JSONObject()
                                     .put("characters", charactersToJson(characters))
+                                    .put("selected_character_id", selectedId)
                                     .put("sessions", sessionsToJson(sessions))
                                     .put("session_owners", JSONObject(sessionOwners))
                                     .put("session_titles", JSONObject(sessionTitles))
