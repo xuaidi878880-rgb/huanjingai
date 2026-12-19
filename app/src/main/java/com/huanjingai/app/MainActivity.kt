@@ -762,6 +762,9 @@ private fun HuanJingApp() {
                         items(filteredCharacters, key = { it.id }) { character ->
                             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF25253A))) {
                                 Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        CharacterCover(character.coverUri, 92)
+                                    }
                                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                                         CharacterAvatar(character.avatarUri, 52)
                                         Spacer(Modifier.width(10.dp))
@@ -1134,6 +1137,31 @@ private fun CharacterAvatar(uri: String, size: Int) {
 }
 
 @Composable
+private fun CharacterCover(uri: String, height: Int) {
+    val context = LocalContext.current
+    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = uri) {
+        value = if (uri.isBlank()) null else withContext(Dispatchers.IO) {
+            try { context.contentResolver.openInputStream(Uri.parse(uri))?.use { BitmapFactory.decodeStream(it) } }
+            catch (_: Exception) { null }
+        }
+    }
+    Box(
+        Modifier.fillMaxWidth().height(height.dp).background(
+            Brush.horizontalGradient(listOf(Color(0xFF29213F), Color(0xFF171A30), Color(0xFF302348)))
+        ),
+        contentAlignment = androidx.compose.ui.Alignment.Center
+    ) {
+        if (bitmap != null) {
+            Image(bitmap = bitmap!!.asImageBitmap(), contentDescription = "角色封面",
+                modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            Box(Modifier.fillMaxSize().background(Color(0x33000000)))
+        } else {
+            Text("✦ 角色封面 · 选择图片", color = Color(0xFFB69CFF), fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
 private fun CharacterEditorDialog(
     initial: CharacterCard?,
     onDismiss: () -> Unit,
@@ -1155,6 +1183,7 @@ private fun CharacterEditorDialog(
     var greetings by remember { mutableStateOf(initial?.alternateGreetings?.joinToString("\n---\n") ?: "") }
     var tags by remember { mutableStateOf(initial?.tags?.joinToString(", ") ?: "") }
     var avatarUri by remember { mutableStateOf(initial?.avatarUri ?: "") }
+    var coverUri by remember { mutableStateOf(initial?.coverUri ?: "") }
     val context = LocalContext.current
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) try {
@@ -1162,11 +1191,27 @@ private fun CharacterEditorDialog(
             avatarUri = uri.toString()
         } catch (_: Exception) { }
     }
+    val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) try {
+            context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            coverUri = uri.toString()
+        } catch (_: Exception) { }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial == null) "创建角色卡" else "编辑角色卡") },
         text = {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.heightIn(max = 520.dp)) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        CharacterCover(coverUri, 108)
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Text("角色封面", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { coverPicker.launch(arrayOf("image/*")) }) { Text("选择封面") }
+                            TextButton(onClick = { coverUri = "" }) { Text("移除") }
+                        }
+                    }
+                }
                 item {
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         CharacterAvatar(avatarUri, 72)
@@ -1211,7 +1256,8 @@ private fun CharacterEditorDialog(
                     characterGoal = characterGoal,
                     postHistoryInstructions = postHistory,
                     alternateGreetings = greetings.split("\n---\n").map { it.trim() }.filter { it.isNotEmpty() },
-                    avatarUri = avatarUri
+                    avatarUri = avatarUri,
+                    coverUri = coverUri
                 ))
             }) { Text("保存") }
         },
