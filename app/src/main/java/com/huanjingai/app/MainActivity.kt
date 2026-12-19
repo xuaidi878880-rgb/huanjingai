@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -186,6 +187,38 @@ private fun HuanJingApp() {
         }
     }
 
+    fun regenerate(messageIndex: Int) {
+        if (busy || messageIndex !in messages.indices || messages[messageIndex].role != "assistant") return
+        if (apiKey.isBlank()) {
+            tab = 3
+            status = "请先填写 API Key"
+            return
+        }
+        val history = messages.take(messageIndex)
+        saveSessions(sessions + (selectedCharacter.id to history))
+        busy = true
+        status = "正在重新生成回复…"
+        val question = history.lastOrNull { it.role == "user" }?.content.orEmpty()
+        val activeEntries = entries.filter { entry ->
+            entry.enabled && entry.keys.any { key -> key.isNotBlank() && question.contains(key, true) }
+        }
+        val systemPrompt = buildSystemPrompt(selectedCharacter, activeEntries, selectedWorld)
+        scope.launch {
+            try {
+                val answer = withContext(Dispatchers.IO) {
+                    requestAI(baseUrl, apiKey, model, systemPrompt, history)
+                }
+                val latest = sessions[selectedCharacter.id] ?: history
+                saveSessions(sessions + (selectedCharacter.id to (latest + ChatMessage("assistant", answer))))
+                status = "已重新生成回复"
+            } catch (e: Exception) {
+                status = "重新生成失败：" + (e.message ?: "未知错误")
+            } finally {
+                busy = false
+            }
+        }
+    }
+
     MaterialTheme(colorScheme = darkColorScheme(
         primary = Color(0xFFB69CFF),
         secondary = Color(0xFF8ED8D0),
@@ -276,11 +309,28 @@ private fun HuanJingApp() {
                                 }
                             }
                         }
-                        items(messages) { message ->
+                        itemsIndexed(messages) { index, message ->
                             Card(colors = CardDefaults.cardColors(
                                 containerColor = if (message.role == "user") Color(0xFF514078) else Color(0xFF252535)
                             )) {
-                                Text(message.content, Modifier.fillMaxWidth().padding(12.dp), color = Color.White)
+                                Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                                    Text(message.content, color = Color.White)
+                                    Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                                        if (message.role == "user") {
+                                            TextButton(enabled = !busy, onClick = {
+                                                draft = message.content
+                                                saveSessions(sessions + (selectedCharacter.id to messages.take(index)))
+                                                status = "已载入编辑；修改后重新发送即可"
+                                            }) { Text("编辑") }
+                                        } else {
+                                            TextButton(enabled = !busy, onClick = { regenerate(index) }) { Text("重新生成") }
+                                        }
+                                        TextButton(enabled = !busy, onClick = {
+                                            saveSessions(sessions + (selectedCharacter.id to messages.take(index)))
+                                            status = "已删除此条消息及后续内容"
+                                        }) { Text("从此处删除") }
+                                    }
+                                }
                             }
                         }
                     }
@@ -453,7 +503,7 @@ private fun HuanJingApp() {
                     }, modifier = Modifier.fillMaxWidth()) { Text("保存设置") }
                     Text(status, color = Color.Gray, fontSize = 12.sp)
                     Text("API Key 保存在本机应用配置中。请勿分享包含密钥的应用数据。", color = Color.Gray, fontSize = 12.sp)
-                    Text("幻境AI 0.2.0 · 角色卡与世界书基础版", color = Color.Gray, fontSize = 12.sp)
+                    Text("幻境AI 0.3.2 · 角色互动与世界构建", color = Color.Gray, fontSize = 12.sp)
                 }
             }
         }
