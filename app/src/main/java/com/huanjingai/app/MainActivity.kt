@@ -424,6 +424,7 @@ private fun HuanJingApp() {
             return
         }
         val history = messages.take(messageIndex)
+        clearThreadMemory(activeThreadId)
         saveSessions(sessions + (activeThreadId to history))
         busy = true
         status = "正在重新生成回复…"
@@ -535,6 +536,7 @@ private fun HuanJingApp() {
                         }, enabled = messages.isNotEmpty()) { Text("导出") }
                         TextButton(onClick = {
                             saveSessions(sessions + (activeThreadId to emptyList()))
+                            clearThreadMemory(activeThreadId)
                             status = "当前剧情线的对话已清空"
                         }) { Text("清空") }
                     }
@@ -766,6 +768,7 @@ private fun HuanJingApp() {
                                             if (isUser) {
                                                 TextButton(enabled = !busy, onClick = {
                                                     draft = message.content
+                                                    clearThreadMemory(activeThreadId)
                                                     saveSessions(sessions + (activeThreadId to messages.take(index)))
                                                     status = "已载入编辑；修改后重新发送即可"
                                                 }) { Text("编辑") }
@@ -773,7 +776,8 @@ private fun HuanJingApp() {
                                                 TextButton(enabled = !busy, onClick = { regenerate(index) }) { Text("重新生成") }
                                             }
                                             TextButton(enabled = !busy, onClick = {
-                                                saveSessions(sessions + (activeThreadId to messages.take(index)))
+                                                clearThreadMemory(activeThreadId)
+                                                    saveSessions(sessions + (activeThreadId to messages.take(index)))
                                                 status = "已删除此条消息及后续内容"
                                             }) { Text("删除后续") }
                                         }
@@ -796,7 +800,8 @@ private fun HuanJingApp() {
                                                     enabled = !busy,
                                                     onClick = {
                                                         draft = message.content
-                                                        saveSessions(sessions + (activeThreadId to messages.take(index)))
+                                                        clearThreadMemory(activeThreadId)
+                                                    saveSessions(sessions + (activeThreadId to messages.take(index)))
                                                         messageMenuExpanded = false
                                                         status = "已载入编辑；修改后重新发送即可"
                                                     }
@@ -815,6 +820,7 @@ private fun HuanJingApp() {
                                                 text = { Text("删除此条及后续内容") },
                                                 enabled = !busy,
                                                 onClick = {
+                                                    clearThreadMemory(activeThreadId)
                                                     saveSessions(sessions + (activeThreadId to messages.take(index)))
                                                     messageMenuExpanded = false
                                                     status = "已删除此条消息及后续内容"
