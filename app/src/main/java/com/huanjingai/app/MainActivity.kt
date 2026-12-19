@@ -100,11 +100,13 @@ private fun HuanJingApp() {
             try {
                 val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                     ?: error("无法读取文件")
-                val imported = parseCharacterCard(raw)
+                val bundle = parseCharacterBundle(raw)
+                val imported = bundle.first
                 val updated = characters.filterNot { it.name == imported.name } + imported
                 saveCharacters(updated)
+                if (bundle.second.isNotEmpty()) saveEntries(entries + bundle.second)
                 selectedId = imported.id
-                status = "角色卡已导入：${imported.name}"
+                status = "角色卡已导入：${imported.name}（世界书 ${bundle.second.size} 条）"
                 tab = 1
             } catch (e: Exception) {
                 status = "导入失败：${e.message ?: "文件格式不正确"}"
@@ -531,11 +533,10 @@ private fun parseCharacterArray(array: JSONArray): List<CharacterCard> = (0 unti
     )
 }
 
-private fun parseCharacterCard(raw: String): CharacterCard {
+private fun parseCharacterBundle(raw: String): Pair<CharacterCard, List<WorldEntry>> {
     val root = JSONObject(raw)
     val data = if (root.optJSONObject("data") != null) root.getJSONObject("data") else root
-    val tags = jsonArrayStrings(data.optJSONArray("tags"))
-    return CharacterCard(
+    val card = CharacterCard(
         name = data.optString("name", "导入角色"),
         description = data.optString("description"),
         personality = data.optString("personality"),
@@ -544,8 +545,24 @@ private fun parseCharacterCard(raw: String): CharacterCard {
         exampleDialogue = data.optString("mes_example"),
         systemPrompt = data.optString("system_prompt"),
         creatorNotes = data.optString("creator_notes"),
-        tags = tags
+        tags = jsonArrayStrings(data.optJSONArray("tags"))
     )
+    val book = data.optJSONObject("character_book")
+    val array = book?.optJSONArray("entries") ?: JSONArray()
+    val importedEntries = (0 until array.length()).mapNotNull { index ->
+        val item = array.optJSONObject(index) ?: return@mapNotNull null
+        val keys = jsonArrayStrings(item.optJSONArray("keys"))
+        val body = item.optString("content")
+        if (keys.isEmpty() || body.isBlank()) return@mapNotNull null
+        val ext = item.optJSONObject("extensions")
+        WorldEntry(
+            name = ext?.optString("entry_name")?.takeIf { !it.isNullOrBlank() } ?: "导入世界书条目 ${index + 1}",
+            keys = keys,
+            content = body,
+            enabled = item.optBoolean("enabled", ext?.optBoolean("enabled", true) ?: true)
+        )
+    }
+    return card to importedEntries
 }
 
 private fun exportCharacterCard(card: CharacterCard, worldEntries: List<WorldEntry>): String {
