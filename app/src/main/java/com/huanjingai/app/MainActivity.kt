@@ -1385,13 +1385,14 @@ private fun readHuanjingBackup(context: Context, uri: Uri): JSONObject {
     ZipInputStream(buffered).use { zip ->
         while (true) {
             val entry = zip.nextEntry ?: break
-            val name = entry.name.replace('\\\\', '/')
+            val name = entry.name.replace('\\', '/')
             require(!entry.isDirectory && !name.startsWith("/") && !name.split('/').any { it == ".." }) { "备份包含不安全的文件路径" }
             if (name == "backup.json") {
-                backupJson = zip.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val jsonBytes = java.io.ByteArrayOutputStream().also { zip.copyTo(it) }.toByteArray()
+                backupJson = String(jsonBytes, Charsets.UTF_8)
             } else if (name.startsWith("images/")) {
                 val fileName = name.substringAfterLast('/')
-                require(fileName.matches(Regex("[a-fA-F0-9]{64}\\\\.(png|jpg|webp|gif|img)"))) { "备份图片文件名无效" }
+                require(fileName.matches(Regex("[a-fA-F0-9]{64}\\.(png|jpg|webp|gif|img)"))) { "备份图片文件名无效" }
                 val target = File(imageRoot, fileName)
                 FileOutputStream(target).use { output ->
                     val buffer = ByteArray(8192)
