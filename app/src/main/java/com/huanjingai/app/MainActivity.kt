@@ -571,11 +571,21 @@ private fun HuanJingApp() {
                             sessions = sessions - activeThreadId
                             sessionOwners = sessionOwners - activeThreadId
                             sessionTitles = sessionTitles - activeThreadId
+                            threadMemories = threadMemories - activeThreadId
+                            memorySummaryCounts = memorySummaryCounts - activeThreadId
+                            interactionModes = interactionModes - activeThreadId
+                            sceneNotes = sceneNotes - activeThreadId
                             val remaining = characterThreads.filterNot { it == activeThreadId }
                             activeSessions = activeSessions + (selectedCharacter.id to remaining.first())
-                            prefs.edit().putString("sessions", sessionsToJson(sessions).toString()).apply()
+                            prefs.edit()
+                                .putString("sessions", sessionsToJson(sessions).toString())
+                                .putString("thread_memories", JSONObject(threadMemories).toString())
+                                .putString("memory_summary_counts", JSONObject(memorySummaryCounts).toString())
+                                .putString("thread_interaction_modes", JSONObject(interactionModes).toString())
+                                .putString("thread_scene_notes", JSONObject(sceneNotes).toString())
+                                .apply()
                             persistThreadMetadata()
-                            status = "已删除当前剧情线"
+                            status = "已删除当前剧情线及其记忆、场景数据"
                         }, enabled = !busy) { Text("删除") }
                     }
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
