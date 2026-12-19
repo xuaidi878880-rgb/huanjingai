@@ -1,9 +1,12 @@
 package com.huanjingai.app
 
 import android.content.Context
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -11,6 +14,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -21,9 +25,28 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.UUID
 
 private data class ChatMessage(val role: String, val content: String)
-private data class CharacterCard(val name: String, val prompt: String)
+private data class CharacterCard(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val description: String = "",
+    val personality: String = "",
+    val scenario: String = "",
+    val firstMessage: String = "",
+    val exampleDialogue: String = "",
+    val systemPrompt: String = "",
+    val creatorNotes: String = "",
+    val tags: List<String> = emptyList()
+)
+private data class WorldEntry(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val keys: List<String>,
+    val content: String,
+    val enabled: Boolean = true
+)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -35,7 +58,7 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HuanJingApp() {
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("huanjingai", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
     var tab by remember { mutableIntStateOf(0) }
@@ -43,44 +66,91 @@ private fun HuanJingApp() {
     var apiKey by remember { mutableStateOf(prefs.getString("apiKey", "") ?: "") }
     var model by remember { mutableStateOf(prefs.getString("model", "gpt-4o-mini") ?: "") }
     var characters by remember { mutableStateOf(loadCharacters(prefs)) }
-    var selected by remember { mutableIntStateOf(0) }
-    var messages by remember { mutableStateOf(loadMessages(prefs)) }
+    var selectedId by remember { mutableStateOf(characters.first().id) }
+    var sessions by remember { mutableStateOf(loadSessions(prefs, characters)) }
+    var entries by remember { mutableStateOf(loadWorldBook(prefs)) }
     var draft by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("请在设置中填写可用的 AI 接口") }
-    var showCreate by remember { mutableStateOf(false) }
-    var newName by remember { mutableStateOf("") }
-    var newPrompt by remember { mutableStateOf("") }
+    var showCharacterEditor by remember { mutableStateOf(false) }
+    var editingCharacter by remember { mutableStateOf<CharacterCard?>(null) }
+    var showWorldEditor by remember { mutableStateOf(false) }
+    var editingEntry by remember { mutableStateOf<WorldEntry?>(null) }
+    var pendingExport by remember { mutableStateOf("") }
 
-    fun persistMessages() {
-        val array = JSONArray()
-        messages.forEach { array.put(JSONObject().put("role", it.role).put("content", it.content)) }
-        prefs.edit().putString("messages", array.toString()).apply()
+    val selectedCharacter = characters.firstOrNull { it.id == selectedId } ?: characters.first()
+    val messages = sessions[selectedCharacter.id] ?: emptyList()
+
+    fun saveSessions(next: Map<String, List<ChatMessage>>) {
+        sessions = next
+        prefs.edit().putString("sessions", sessionsToJson(next).toString()).apply()
+    }
+    fun saveCharacters(next: List<CharacterCard>) {
+        characters = next
+        prefs.edit().putString("characters_v2", charactersToJson(next).toString()).apply()
+        if (next.none { it.id == selectedId }) selectedId = next.first().id
+    }
+    fun saveEntries(next: List<WorldEntry>) {
+        entries = next
+        prefs.edit().putString("world_book", worldBookToJson(next).toString()).apply()
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: error("无法读取文件")
+                val imported = parseCharacterCard(raw)
+                val updated = characters.filterNot { it.name == imported.name } + imported
+                saveCharacters(updated)
+                selectedId = imported.id
+                status = "角色卡已导入：${imported.name}"
+                tab = 1
+            } catch (e: Exception) {
+                status = "导入失败：${e.message ?: "文件格式不正确"}"
+            }
+        }
+    }
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(pendingExport) }
+                    ?: error("无法写入文件")
+                status = "角色卡 JSON 已导出"
+            } catch (e: Exception) {
+                status = "导出失败：${e.message ?: "写入失败"}"
+            }
+        }
     }
 
     fun send() {
         val question = draft.trim()
         if (question.isEmpty() || busy) return
         if (apiKey.isBlank()) {
-            tab = 2
+            tab = 3
             status = "请先填写 API Key"
             return
         }
-        val conversation = messages + ChatMessage("user", question)
-        messages = conversation
+        val history = messages + ChatMessage("user", question)
+        saveSessions(sessions + (selectedCharacter.id to history))
         draft = ""
-        persistMessages()
         busy = true
         status = "正在连接 AI…"
-        val prompt = characters.getOrNull(selected)?.prompt ?: "你是一个有帮助的 AI 助手。"
+        val activeEntries = entries.filter { entry ->
+            entry.enabled && entry.keys.any { key ->
+                key.isNotBlank() && (question.contains(key, true) ||
+                    history.takeLast(8).any { it.content.contains(key, true) })
+            }
+        }
+        val systemPrompt = buildSystemPrompt(selectedCharacter, activeEntries)
         scope.launch {
             try {
                 val answer = withContext(Dispatchers.IO) {
-                    requestAI(baseUrl, apiKey, model, prompt, conversation)
+                    requestAI(baseUrl, apiKey, model, systemPrompt, history)
                 }
-                messages = messages + ChatMessage("assistant", answer)
-                persistMessages()
-                status = "回复完成"
+                val latest = sessions[selectedCharacter.id] ?: history
+                saveSessions(sessions + (selectedCharacter.id to (latest + ChatMessage("assistant", answer))))
+                status = if (activeEntries.isEmpty()) "回复完成" else "回复完成 · 已触发 ${activeEntries.size} 条世界书"
             } catch (e: Exception) {
                 status = "请求失败：" + (e.message ?: "未知错误")
             } finally {
@@ -102,7 +172,7 @@ private fun HuanJingApp() {
                     title = {
                         Column {
                             Text("幻境AI", fontWeight = FontWeight.Bold)
-                            Text("让每个想象都有回应", fontSize = 11.sp, color = Color.LightGray)
+                            Text("角色 · 世界 · 故事", fontSize = 11.sp, color = Color.LightGray)
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -115,7 +185,8 @@ private fun HuanJingApp() {
                 NavigationBar(containerColor = Color(0xFF191925)) {
                     NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Text("聊") }, label = { Text("对话") })
                     NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Text("人") }, label = { Text("角色") })
-                    NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Text("设") }, label = { Text("设置") })
+                    NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Text("书") }, label = { Text("世界书") })
+                    NavigationBarItem(selected = tab == 3, onClick = { tab = 3 }, icon = { Text("设") }, label = { Text("设置") })
                 }
             }
         ) { padding ->
@@ -125,23 +196,20 @@ private fun HuanJingApp() {
                         Text("当前角色：", color = Color.LightGray)
                         var expanded by remember { mutableStateOf(false) }
                         Box {
-                            TextButton(onClick = { expanded = true }) {
-                                Text(characters.getOrNull(selected)?.name ?: "默认助手")
-                            }
+                            TextButton(onClick = { expanded = true }) { Text(selectedCharacter.name) }
                             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                                characters.forEachIndexed { index, character ->
-                                    DropdownMenuItem(
-                                        text = { Text(character.name) },
-                                        onClick = { selected = index; expanded = false }
-                                    )
+                                characters.forEach { character ->
+                                    DropdownMenuItem(text = { Text(character.name) }, onClick = {
+                                        selectedId = character.id
+                                        expanded = false
+                                    })
                                 }
                             }
                         }
                         Spacer(Modifier.weight(1f))
                         TextButton(onClick = {
-                            messages = emptyList()
-                            persistMessages()
-                            status = "对话已清空"
+                            saveSessions(sessions + (selectedCharacter.id to emptyList()))
+                            status = "当前角色的对话已清空"
                         }) { Text("清空") }
                     }
                     LazyColumn(
@@ -154,33 +222,24 @@ private fun HuanJingApp() {
                                 Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF25253A))) {
                                     Column(Modifier.padding(18.dp)) {
                                         Text("欢迎来到幻境", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                                        Text("选择角色，开始一段新的对话。", color = Color.LightGray)
+                                        Text(selectedCharacter.firstMessage.ifBlank { "选择角色，开始一段新的对话。" }, color = Color.LightGray)
                                     }
                                 }
                             }
                         }
                         items(messages) { message ->
-                            Card(
-                                colors = CardDefaults.cardColors(
-                                    containerColor = if (message.role == "user") Color(0xFF514078) else Color(0xFF252535)
-                                )
-                            ) {
-                                Text(
-                                    message.content,
-                                    Modifier.fillMaxWidth().padding(12.dp),
-                                    color = Color.White
-                                )
+                            Card(colors = CardDefaults.cardColors(
+                                containerColor = if (message.role == "user") Color(0xFF514078) else Color(0xFF252535)
+                            )) {
+                                Text(message.content, Modifier.fillMaxWidth().padding(12.dp), color = Color.White)
                             }
                         }
                     }
                     Text(status, color = Color.Gray, fontSize = 11.sp, modifier = Modifier.padding(vertical = 5.dp))
                     Row {
                         OutlinedTextField(
-                            value = draft,
-                            onValueChange = { draft = it },
-                            modifier = Modifier.weight(1f),
-                            placeholder = { Text("输入消息…") },
-                            maxLines = 4
+                            value = draft, onValueChange = { draft = it },
+                            modifier = Modifier.weight(1f), placeholder = { Text("输入消息…") }, maxLines = 4
                         )
                         Spacer(Modifier.width(8.dp))
                         Button(onClick = { send() }, enabled = !busy && draft.isNotBlank()) {
@@ -189,50 +248,96 @@ private fun HuanJingApp() {
                     }
                 }
                 1 -> Column(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
-                    Row {
-                        Text("我的角色", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text("角色卡", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.weight(1f))
-                        Button(onClick = { showCreate = true }) { Text("＋ 创建") }
+                        TextButton(onClick = { importLauncher.launch(arrayOf("application/json", "text/*")) }) { Text("导入") }
+                        Button(onClick = { editingCharacter = null; showCharacterEditor = true }) { Text("＋ 创建") }
                     }
-                    Spacer(Modifier.height(12.dp))
+                    Text("支持人设、性格、背景、场景、开场白和示例对话。", color = Color.Gray, fontSize = 12.sp)
+                    Spacer(Modifier.height(10.dp))
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(characters) { character ->
-                            Card(
-                                onClick = {
-                                    selected = characters.indexOf(character)
-                                    tab = 0
-                                },
-                                colors = CardDefaults.cardColors(containerColor = Color(0xFF25253A))
-                            ) {
-                                Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                                    Text(character.name, color = Color.White, fontWeight = FontWeight.Bold)
-                                    Text(character.prompt, color = Color.LightGray, fontSize = 12.sp)
+                        items(characters, key = { it.id }) { character ->
+                            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF25253A))) {
+                                Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                        Text(character.name, color = Color.White, fontWeight = FontWeight.Bold)
+                                        Spacer(Modifier.weight(1f))
+                                        TextButton(onClick = {
+                                            pendingExport = exportCharacterCard(character, entries)
+                                            exportLauncher.launch("${character.name}.json")
+                                        }) { Text("导出") }
+                                        TextButton(onClick = { editingCharacter = character; showCharacterEditor = true }) { Text("编辑") }
+                                    }
+                                    Text(character.description.ifBlank { character.personality.ifBlank { "尚未填写角色简介" } },
+                                        color = Color.LightGray, fontSize = 12.sp, maxLines = 2)
+                                    Row {
+                                        TextButton(onClick = { selectedId = character.id; tab = 0 }) { Text("开始对话") }
+                                        if (characters.size > 1) TextButton(onClick = {
+                                            saveCharacters(characters.filterNot { it.id == character.id })
+                                            status = "角色已删除"
+                                        }) { Text("删除") }
+                                    }
                                 }
                             }
                         }
                     }
-                    if (showCreate) {
-                        AlertDialog(
-                            onDismissRequest = { showCreate = false },
-                            title = { Text("创建角色") },
-                            text = {
-                                Column {
-                                    OutlinedTextField(newName, { newName = it }, label = { Text("角色名称") })
-                                    OutlinedTextField(newPrompt, { newPrompt = it }, label = { Text("角色设定") }, minLines = 3)
-                                }
-                            },
-                            confirmButton = {
-                                TextButton(onClick = {
-                                    if (newName.isNotBlank() && newPrompt.isNotBlank()) {
-                                        characters = characters + CharacterCard(newName.trim(), newPrompt.trim())
-                                        saveCharacters(prefs, characters)
-                                        newName = ""
-                                        newPrompt = ""
-                                        showCreate = false
+                    if (showCharacterEditor) {
+                        CharacterEditorDialog(
+                            initial = editingCharacter,
+                            onDismiss = { showCharacterEditor = false },
+                            onSave = { card ->
+                                val next = if (editingCharacter == null) characters + card
+                                    else characters.map { if (it.id == card.id) card else it }
+                                saveCharacters(next)
+                                selectedId = card.id
+                                showCharacterEditor = false
+                                status = "角色卡已保存"
+                            }
+                        )
+                    }
+                }
+                2 -> Column(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text("世界书", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.weight(1f))
+                        Button(onClick = { editingEntry = null; showWorldEditor = true }) { Text("＋ 条目") }
+                    }
+                    Text("当对话内容命中关键词时，条目内容会作为背景信息注入 AI。", color = Color.Gray, fontSize = 12.sp)
+                    Spacer(Modifier.height(10.dp))
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(entries, key = { it.id }) { entry ->
+                            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF25253A))) {
+                                Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                        Text(entry.name, color = Color.White, fontWeight = FontWeight.Bold)
+                                        Spacer(Modifier.weight(1f))
+                                        Switch(checked = entry.enabled, onCheckedChange = { checked ->
+                                            saveEntries(entries.map { if (it.id == entry.id) it.copy(enabled = checked) else it })
+                                        })
                                     }
-                                }) { Text("保存") }
+                                    Text("关键词：${entry.keys.joinToString("、")}", color = Color(0xFFB69CFF), fontSize = 12.sp)
+                                    Text(entry.content, color = Color.LightGray, fontSize = 12.sp, maxLines = 3)
+                                    TextButton(onClick = { editingEntry = entry; showWorldEditor = true }) { Text("编辑条目") }
+                                }
+                            }
+                        }
+                    }
+                    if (showWorldEditor) {
+                        WorldEntryDialog(
+                            initial = editingEntry,
+                            onDismiss = { showWorldEditor = false },
+                            onSave = { entry ->
+                                val next = if (editingEntry == null) entries + entry
+                                    else entries.map { if (it.id == entry.id) entry else it }
+                                saveEntries(next)
+                                showWorldEditor = false
+                                status = "世界书条目已保存"
                             },
-                            dismissButton = { TextButton(onClick = { showCreate = false }) { Text("取消") } }
+                            onDelete = {
+                                if (editingEntry != null) saveEntries(entries.filterNot { it.id == editingEntry!!.id })
+                                showWorldEditor = false
+                            }
                         )
                     }
                 }
@@ -241,38 +346,131 @@ private fun HuanJingApp() {
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text("AI 接口设置", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        "填写 AI 服务商提供的 OpenAI 兼容接口信息。没有有效的 API Key 和模型，无法调用云端 AI。",
-                        color = Color.LightGray,
-                        fontSize = 13.sp
-                    )
-                    OutlinedTextField(baseUrl, { baseUrl = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Base URL") }, singleLine = true)
-                    OutlinedTextField(apiKey, { apiKey = it }, modifier = Modifier.fillMaxWidth(), label = { Text("API Key") }, singleLine = true)
-                    OutlinedTextField(model, { model = it }, modifier = Modifier.fillMaxWidth(), label = { Text("模型名称") }, singleLine = true)
-                    Button(
-                        onClick = {
-                            prefs.edit().putString("baseUrl", baseUrl.trim().trimEnd('/'))
-                                .putString("apiKey", apiKey.trim())
-                                .putString("model", model.trim()).apply()
-                            status = "设置已保存在本机"
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("保存设置") }
-                    Text("注意：首版将 API Key 保存在本机应用配置中，请勿分享设备或应用数据。", color = Color.Gray, fontSize = 12.sp)
-                    Text("幻境AI 0.1.0", color = Color.Gray, fontSize = 12.sp)
+                    Text("填写 AI 服务商提供的 OpenAI 兼容接口信息。需要有效的 API Key 和模型才能使用云端 AI。",
+                        color = Color.LightGray, fontSize = 13.sp)
+                    OutlinedTextField(baseUrl, { baseUrl = it }, modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Base URL") }, singleLine = true)
+                    OutlinedTextField(apiKey, { apiKey = it }, modifier = Modifier.fillMaxWidth(),
+                        label = { Text("API Key") }, singleLine = true)
+                    OutlinedTextField(model, { model = it }, modifier = Modifier.fillMaxWidth(),
+                        label = { Text("模型名称") }, singleLine = true)
+                    Button(onClick = {
+                        prefs.edit().putString("baseUrl", baseUrl.trim().trimEnd('/'))
+                            .putString("apiKey", apiKey.trim()).putString("model", model.trim()).apply()
+                        status = "接口设置已保存在本机"
+                    }, modifier = Modifier.fillMaxWidth()) { Text("保存设置") }
+                    Text(status, color = Color.Gray, fontSize = 12.sp)
+                    Text("API Key 保存在本机应用配置中。请勿分享包含密钥的应用数据。", color = Color.Gray, fontSize = 12.sp)
+                    Text("幻境AI 0.2.0 · 角色卡与世界书基础版", color = Color.Gray, fontSize = 12.sp)
                 }
             }
         }
     }
 }
 
-private fun requestAI(
-    baseUrl: String,
-    apiKey: String,
-    model: String,
-    systemPrompt: String,
-    history: List<ChatMessage>
-): String {
+@Composable
+private fun CharacterEditorDialog(
+    initial: CharacterCard?,
+    onDismiss: () -> Unit,
+    onSave: (CharacterCard) -> Unit
+) {
+    var name by remember { mutableStateOf(initial?.name ?: "") }
+    var description by remember { mutableStateOf(initial?.description ?: "") }
+    var personality by remember { mutableStateOf(initial?.personality ?: "") }
+    var scenario by remember { mutableStateOf(initial?.scenario ?: "") }
+    var first by remember { mutableStateOf(initial?.firstMessage ?: "") }
+    var examples by remember { mutableStateOf(initial?.exampleDialogue ?: "") }
+    var prompt by remember { mutableStateOf(initial?.systemPrompt ?: "") }
+    var notes by remember { mutableStateOf(initial?.creatorNotes ?: "") }
+    var tags by remember { mutableStateOf(initial?.tags?.joinToString(", ") ?: "") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "创建角色卡" else "编辑角色卡") },
+        text = {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.heightIn(max = 520.dp)) {
+                item { OutlinedTextField(name, { name = it }, label = { Text("角色名称 *") }, singleLine = true) }
+                item { OutlinedTextField(description, { description = it }, label = { Text("简介 / 外貌") }, minLines = 2) }
+                item { OutlinedTextField(personality, { personality = it }, label = { Text("性格") }, minLines = 2) }
+                item { OutlinedTextField(scenario, { scenario = it }, label = { Text("背景与场景") }, minLines = 2) }
+                item { OutlinedTextField(first, { first = it }, label = { Text("开场白") }, minLines = 2) }
+                item { OutlinedTextField(examples, { examples = it }, label = { Text("示例对话") }, minLines = 2) }
+                item { OutlinedTextField(prompt, { prompt = it }, label = { Text("额外系统指令") }, minLines = 2) }
+                item { OutlinedTextField(notes, { notes = it }, label = { Text("创作者备注") }, minLines = 2) }
+                item { OutlinedTextField(tags, { tags = it }, label = { Text("标签（逗号分隔）") }, singleLine = true) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (name.isNotBlank()) onSave(CharacterCard(
+                    id = initial?.id ?: UUID.randomUUID().toString(),
+                    name = name.trim(), description = description, personality = personality,
+                    scenario = scenario, firstMessage = first, exampleDialogue = examples,
+                    systemPrompt = prompt, creatorNotes = notes,
+                    tags = tags.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                ))
+            }) { Text("保存") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+    )
+}
+
+@Composable
+private fun WorldEntryDialog(
+    initial: WorldEntry?,
+    onDismiss: () -> Unit,
+    onSave: (WorldEntry) -> Unit,
+    onDelete: () -> Unit
+) {
+    var name by remember { mutableStateOf(initial?.name ?: "") }
+    var keys by remember { mutableStateOf(initial?.keys?.joinToString(", ") ?: "") }
+    var content by remember { mutableStateOf(initial?.content ?: "") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "新建世界书条目" else "编辑世界书条目") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text("条目名称") }, singleLine = true)
+                OutlinedTextField(keys, { keys = it }, label = { Text("触发关键词（逗号分隔）") }, minLines = 2)
+                OutlinedTextField(content, { content = it }, label = { Text("注入内容") }, minLines = 4)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (name.isNotBlank() && keys.isNotBlank() && content.isNotBlank()) onSave(WorldEntry(
+                    id = initial?.id ?: UUID.randomUUID().toString(),
+                    name = name.trim(),
+                    keys = keys.split(",", "，").map { it.trim() }.filter { it.isNotEmpty() },
+                    content = content
+                ))
+            }) { Text("保存") }
+        },
+        dismissButton = {
+            Row {
+                if (initial != null) TextButton(onClick = onDelete) { Text("删除") }
+                TextButton(onClick = onDismiss) { Text("取消") }
+            }
+        }
+    )
+}
+
+private fun buildSystemPrompt(card: CharacterCard, entries: List<WorldEntry>): String {
+    return buildString {
+        appendLine("你正在扮演以下角色。请保持人设一致，优先使用自然、生动的对话。")
+        appendLine("角色名称：${card.name}")
+        if (card.description.isNotBlank()) appendLine("角色简介：${card.description}")
+        if (card.personality.isNotBlank()) appendLine("性格：${card.personality}")
+        if (card.scenario.isNotBlank()) appendLine("背景与场景：${card.scenario}")
+        if (card.exampleDialogue.isNotBlank()) appendLine("示例对话：${card.exampleDialogue}")
+        if (card.creatorNotes.isNotBlank()) appendLine("创作者备注：${card.creatorNotes}")
+        if (card.systemPrompt.isNotBlank()) appendLine("额外指令：${card.systemPrompt}")
+        if (entries.isNotEmpty()) {
+            appendLine("\n以下世界书内容因关键词命中而生效，请作为故事背景参考：")
+            entries.forEach { appendLine("\n【${it.name}】\n${it.content}") }
+        }
+    }
+}
+
+private fun requestAI(baseUrl: String, apiKey: String, model: String, systemPrompt: String, history: List<ChatMessage>): String {
     val endpoint = baseUrl.trim().trimEnd('/') + "/chat/completions"
     val messages = JSONArray()
     messages.put(JSONObject().put("role", "system").put("content", systemPrompt))
@@ -294,39 +492,130 @@ private fun requestAI(
         if (code !in 200..299) throw IllegalStateException("HTTP $code: " + response.take(300))
         return JSONObject(response).getJSONArray("choices").getJSONObject(0)
             .getJSONObject("message").getString("content")
-    } finally {
-        connection.disconnect()
-    }
+    } finally { connection.disconnect() }
+}
+
+private fun charactersToJson(cards: List<CharacterCard>): JSONArray = JSONArray().apply {
+    cards.forEach { card -> put(JSONObject().put("id", card.id).put("name", card.name)
+        .put("description", card.description).put("personality", card.personality)
+        .put("scenario", card.scenario).put("first_mes", card.firstMessage)
+        .put("mes_example", card.exampleDialogue).put("system_prompt", card.systemPrompt)
+        .put("creator_notes", card.creatorNotes).put("tags", JSONArray(card.tags))) }
 }
 
 private fun loadCharacters(prefs: android.content.SharedPreferences): List<CharacterCard> {
     return try {
-        val raw = prefs.getString("characters", null)
-        if (raw == null) return listOf(CharacterCard("默认助手", "你是一个有帮助、诚实、清晰的 AI 助手。"))
-        val array = JSONArray(raw)
-        (0 until array.length()).map { index ->
-            val item = array.getJSONObject(index)
-            CharacterCard(item.getString("name"), item.getString("prompt"))
-        }.ifEmpty { listOf(CharacterCard("默认助手", "你是一个有帮助的 AI 助手。")) }
-    } catch (_: Exception) {
-        listOf(CharacterCard("默认助手", "你是一个有帮助、诚实、清晰的 AI 助手。"))
-    }
-}
-
-private fun saveCharacters(prefs: android.content.SharedPreferences, characters: List<CharacterCard>) {
-    val array = JSONArray()
-    characters.forEach { array.put(JSONObject().put("name", it.name).put("prompt", it.prompt)) }
-    prefs.edit().putString("characters", array.toString()).apply()
-}
-
-private fun loadMessages(prefs: android.content.SharedPreferences): List<ChatMessage> {
-    return try {
-        val array = JSONArray(prefs.getString("messages", "[]"))
-        (0 until array.length()).map { index ->
-            val item = array.getJSONObject(index)
-            ChatMessage(item.getString("role"), item.getString("content"))
+        val raw = prefs.getString("characters_v2", null)
+        if (raw != null) return parseCharacterArray(JSONArray(raw))
+        val old = JSONArray(prefs.getString("characters", "[]"))
+        if (old.length() > 0) return (0 until old.length()).map { i ->
+            val item = old.getJSONObject(i)
+            CharacterCard(name = item.optString("name", "角色"), systemPrompt = item.optString("prompt", ""))
         }
+        listOf(CharacterCard(name = "默认助手", systemPrompt = "你是一个有帮助、诚实、清晰的 AI 助手。"))
     } catch (_: Exception) {
-        emptyList()
+        listOf(CharacterCard(name = "默认助手", systemPrompt = "你是一个有帮助、诚实、清晰的 AI 助手。"))
     }
 }
+
+private fun parseCharacterArray(array: JSONArray): List<CharacterCard> = (0 until array.length()).map { i ->
+    val o = array.getJSONObject(i)
+    CharacterCard(
+        id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
+        name = o.optString("name", "未命名角色"),
+        description = o.optString("description"), personality = o.optString("personality"),
+        scenario = o.optString("scenario"), firstMessage = o.optString("first_mes"),
+        exampleDialogue = o.optString("mes_example"), systemPrompt = o.optString("system_prompt"),
+        creatorNotes = o.optString("creator_notes"),
+        tags = jsonArrayStrings(o.optJSONArray("tags"))
+    )
+}
+
+private fun parseCharacterCard(raw: String): CharacterCard {
+    val root = JSONObject(raw)
+    val data = if (root.optJSONObject("data") != null) root.getJSONObject("data") else root
+    val tags = jsonArrayStrings(data.optJSONArray("tags"))
+    return CharacterCard(
+        name = data.optString("name", "导入角色"),
+        description = data.optString("description"),
+        personality = data.optString("personality"),
+        scenario = data.optString("scenario"),
+        firstMessage = data.optString("first_mes"),
+        exampleDialogue = data.optString("mes_example"),
+        systemPrompt = data.optString("system_prompt"),
+        creatorNotes = data.optString("creator_notes"),
+        tags = tags
+    )
+}
+
+private fun exportCharacterCard(card: CharacterCard, worldEntries: List<WorldEntry>): String {
+    val entries = JSONArray()
+    worldEntries.forEachIndexed { index, entry ->
+        entries.put(JSONObject().put("keys", JSONArray(entry.keys)).put("content", entry.content)
+            .put("extensions", JSONObject().put("entry_name", entry.name).put("enabled", entry.enabled))
+            .put("enabled", entry.enabled).put("insertion_order", index))
+    }
+    val data = JSONObject()
+        .put("name", card.name).put("description", card.description)
+        .put("personality", card.personality).put("scenario", card.scenario)
+        .put("first_mes", card.firstMessage).put("mes_example", card.exampleDialogue)
+        .put("system_prompt", card.systemPrompt).put("creator_notes", card.creatorNotes)
+        .put("tags", JSONArray(card.tags))
+        .put("character_book", JSONObject().put("name", "${card.name} 世界书").put("entries", entries))
+    return JSONObject().put("spec", "chara_card_v2").put("spec_version", "2.0").put("data", data).toString(2)
+}
+
+private fun jsonArrayStrings(array: JSONArray?): List<String> =
+    if (array == null) emptyList() else (0 until array.length()).map { array.optString(it) }
+
+private fun sessionsToJson(sessions: Map<String, List<ChatMessage>>): JSONObject = JSONObject().apply {
+    sessions.forEach { (id, list) ->
+        put(id, JSONArray().apply { list.forEach { put(JSONObject().put("role", it.role).put("content", it.content)) } })
+    }
+}
+
+private fun loadSessions(prefs: android.content.SharedPreferences, cards: List<CharacterCard>): Map<String, List<ChatMessage>> {
+    return try {
+        val raw = prefs.getString("sessions", null)
+        if (raw != null) {
+            val obj = JSONObject(raw)
+            buildMap {
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val id = keys.next()
+                    val array = obj.getJSONArray(id)
+                    put(id, (0 until array.length()).map { i ->
+                        val item = array.getJSONObject(i)
+                        ChatMessage(item.getString("role"), item.getString("content"))
+                    })
+                }
+            }
+        } else {
+            val old = JSONArray(prefs.getString("messages", "[]"))
+            val migrated = (0 until old.length()).map { i ->
+                val item = old.getJSONObject(i)
+                ChatMessage(item.getString("role"), item.getString("content"))
+            }
+            if (migrated.isEmpty()) emptyMap() else mapOf(cards.first().id to migrated)
+        }
+    } catch (_: Exception) { emptyMap() }
+}
+
+private fun worldBookToJson(entries: List<WorldEntry>): JSONArray = JSONArray().apply {
+    entries.forEach { put(JSONObject().put("id", it.id).put("name", it.name)
+        .put("keys", JSONArray(it.keys)).put("content", it.content).put("enabled", it.enabled)) }
+}
+
+private fun loadWorldBook(prefs: android.content.SharedPreferences): List<WorldEntry> = try {
+    val array = JSONArray(prefs.getString("world_book", "[]"))
+    (0 until array.length()).map { i ->
+        val o = array.getJSONObject(i)
+        WorldEntry(
+            id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
+            name = o.optString("name", "未命名条目"),
+            keys = jsonArrayStrings(o.optJSONArray("keys")),
+            content = o.optString("content"),
+            enabled = o.optBoolean("enabled", true)
+        )
+    }
+} catch (_: Exception) { emptyList() }
