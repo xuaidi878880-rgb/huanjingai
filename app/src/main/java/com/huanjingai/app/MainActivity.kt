@@ -80,8 +80,8 @@ private fun HuanJingApp() {
     var model by remember { mutableStateOf(prefs.getString("model", "gpt-4o-mini") ?: "") }
     var characters by remember { mutableStateOf(loadCharacters(prefs)) }
     var selectedId by remember { mutableStateOf(characters.first().id) }
-    var sessions by remember { mutableStateOf(loadSessions(prefs, characters)) }
-    var sessionOwners by remember { mutableStateOf(loadStringMap(prefs, "session_owners").ifEmpty { loadSessions(prefs, characters).keys.associateWith { it } }) }
+    var sessions by remember { mutableStateOf(loadSessions(prefs, characters).let { loaded -> loaded + characters.filter { it.id !in loaded }.associate { it.id to emptyList() } }) }
+    var sessionOwners by remember { mutableStateOf(loadStringMap(prefs, "session_owners") + characters.associate { it.id to it.id }) }
     var sessionTitles by remember { mutableStateOf(loadStringMap(prefs, "session_titles")) }
     var activeSessions by remember { mutableStateOf(loadStringMap(prefs, "active_sessions")) }
     var entries by remember { mutableStateOf(loadWorldBook(prefs)) }
@@ -172,6 +172,10 @@ private fun HuanJingApp() {
             return
         }
         val history = messages + ChatMessage("user", question)
+        if ((sessionTitles[activeThreadId] ?: "默认对话").startsWith("新剧情线") || sessionTitles[activeThreadId] == null || sessionTitles[activeThreadId] == "默认对话") {
+            sessionTitles = sessionTitles + (activeThreadId to question.take(24))
+            persistThreadMetadata()
+        }
         saveSessions(sessions + (activeThreadId to history))
         draft = ""
         busy = true
