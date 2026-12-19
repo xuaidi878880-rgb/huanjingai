@@ -75,7 +75,13 @@ private data class WorldProject(
     val locations: String = "",
     val factions: String = "",
     val timeline: String = "",
-    val notes: String = ""
+    val notes: String = "",
+    val characters: String = "",
+    val species: String = "",
+    val creatures: String = "",
+    val artifacts: String = "",
+    val economy: String = "",
+    val taboos: String = ""
 )
 
 class MainActivity : ComponentActivity() {
@@ -851,6 +857,8 @@ private fun HuanJingApp() {
                                     Text(world.genre.ifBlank { "未设置题材" }, color = Color(0xFFB69CFF), fontSize = 12.sp)
                                     Text(world.premise.ifBlank { "尚未填写世界概述" }, color = Color.LightGray, maxLines = 3, fontSize = 12.sp)
                                     Text("规则 ${world.rules.length} 字 · 地点 ${world.locations.length} 字 · 势力 ${world.factions.length} 字", color = Color.Gray, fontSize = 11.sp)
+                                    Text("人物 ${world.characters.length} 字 · 种族 ${world.species.length} 字 · 生灵 ${world.creatures.length} 字 · 物品 ${world.artifacts.length} 字",
+                                        color = Color.Gray, fontSize = 11.sp)
                                 }
                             }
                         }
@@ -1167,6 +1175,12 @@ private fun WorldProjectEditorDialog(
     var factions by remember { mutableStateOf(initial?.factions ?: "") }
     var timeline by remember { mutableStateOf(initial?.timeline ?: "") }
     var notes by remember { mutableStateOf(initial?.notes ?: "") }
+    var worldCharacters by remember { mutableStateOf(initial?.characters ?: "") }
+    var species by remember { mutableStateOf(initial?.species ?: "") }
+    var creatures by remember { mutableStateOf(initial?.creatures ?: "") }
+    var artifacts by remember { mutableStateOf(initial?.artifacts ?: "") }
+    var economy by remember { mutableStateOf(initial?.economy ?: "") }
+    var taboos by remember { mutableStateOf(initial?.taboos ?: "") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial == null) "创建世界" else "编辑世界") },
@@ -1178,6 +1192,14 @@ private fun WorldProjectEditorDialog(
                 item { OutlinedTextField(rules, { rules = it }, label = { Text("世界运行规则 / 力量体系") }, minLines = 3) }
                 item { OutlinedTextField(locations, { locations = it }, label = { Text("地点 / 地理 / 地图描述") }, minLines = 3) }
                 item { OutlinedTextField(factions, { factions = it }, label = { Text("势力 / 组织 / 种族") }, minLines = 3) }
+                item { Text("世界档案", color = Color(0xFFB69CFF), fontWeight = FontWeight.Bold) }
+                item { OutlinedTextField(worldCharacters, { worldCharacters = it }, label = { Text("关键人物 / 角色档案") }, minLines = 4,
+                    placeholder = { Text("姓名、身份、立场、目标、关系、秘密……") }) }
+                item { OutlinedTextField(species, { species = it }, label = { Text("种族 / 文明 / 社会结构") }, minLines = 3) }
+                item { OutlinedTextField(creatures, { creatures = it }, label = { Text("生物 / 妖兽 / 异常存在") }, minLines = 3) }
+                item { OutlinedTextField(artifacts, { artifacts = it }, label = { Text("物品 / 道具 / 资源 / 技术") }, minLines = 3) }
+                item { OutlinedTextField(economy, { economy = it }, label = { Text("经济 / 货币 / 贸易体系") }, minLines = 3) }
+                item { OutlinedTextField(taboos, { taboos = it }, label = { Text("禁忌 / 秘密 / 未公开真相") }, minLines = 3) }
                 item { OutlinedTextField(timeline, { timeline = it }, label = { Text("历史 / 年表 / 重大事件") }, minLines = 3) }
                 item { OutlinedTextField(notes, { notes = it }, label = { Text("补充设定 / 创作备注") }, minLines = 3) }
             }
@@ -1187,7 +1209,9 @@ private fun WorldProjectEditorDialog(
                 if (name.isNotBlank()) onSave(WorldProject(
                     id = initial?.id ?: UUID.randomUUID().toString(),
                     name = name.trim(), genre = genre, premise = premise, rules = rules,
-                    locations = locations, factions = factions, timeline = timeline, notes = notes
+                    locations = locations, factions = factions, timeline = timeline, notes = notes,
+                    characters = worldCharacters, species = species, creatures = creatures,
+                    artifacts = artifacts, economy = economy, taboos = taboos
                 ))
             }) { Text("保存世界") }
         },
@@ -1276,6 +1300,12 @@ private fun buildSystemPrompt(
             if (world.locations.isNotBlank()) appendLine("地点与地理：${world.locations}")
             if (world.factions.isNotBlank()) appendLine("势力与组织：${world.factions}")
             if (world.timeline.isNotBlank()) appendLine("历史与事件：${world.timeline}")
+            if (world.characters.isNotBlank()) appendLine("关键人物档案：${world.characters}")
+            if (world.species.isNotBlank()) appendLine("种族与文明：${world.species}")
+            if (world.creatures.isNotBlank()) appendLine("生物与异常存在：${world.creatures}")
+            if (world.artifacts.isNotBlank()) appendLine("物品、道具与资源：${world.artifacts}")
+            if (world.economy.isNotBlank()) appendLine("经济与贸易体系：${world.economy}")
+            if (world.taboos.isNotBlank()) appendLine("禁忌与秘密：${world.taboos}")
             if (world.notes.isNotBlank()) appendLine("补充设定：${world.notes}")
             appendLine("请严格遵守以上世界设定，避免擅自修改已确立的事实。")
         }
@@ -1489,7 +1519,9 @@ private fun worldProjectsToJson(worlds: List<WorldProject>): JSONArray = JSONArr
     worlds.forEach { world ->
         put(JSONObject().put("id", world.id).put("name", world.name).put("genre", world.genre)
             .put("premise", world.premise).put("rules", world.rules).put("locations", world.locations)
-            .put("factions", world.factions).put("timeline", world.timeline).put("notes", world.notes))
+            .put("factions", world.factions).put("timeline", world.timeline).put("notes", world.notes)
+            .put("characters", world.characters).put("species", world.species).put("creatures", world.creatures)
+            .put("artifacts", world.artifacts).put("economy", world.economy).put("taboos", world.taboos))
     }
 }
 
@@ -1502,7 +1534,10 @@ private fun loadWorldProjects(prefs: android.content.SharedPreferences): List<Wo
             name = o.optString("name", "未命名世界"), genre = o.optString("genre"),
             premise = o.optString("premise"), rules = o.optString("rules"),
             locations = o.optString("locations"), factions = o.optString("factions"),
-            timeline = o.optString("timeline"), notes = o.optString("notes")
+            timeline = o.optString("timeline"), notes = o.optString("notes"),
+            characters = o.optString("characters"), species = o.optString("species"),
+            creatures = o.optString("creatures"), artifacts = o.optString("artifacts"),
+            economy = o.optString("economy"), taboos = o.optString("taboos")
         )
     }
 } catch (_: Exception) { emptyList() }
