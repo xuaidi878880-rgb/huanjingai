@@ -53,7 +53,8 @@ private data class CharacterCard(
     val relationship: String = "",
     val characterGoal: String = "",
     val postHistoryInstructions: String = "",
-    val alternateGreetings: List<String> = emptyList()
+    val alternateGreetings: List<String> = emptyList(),
+    val avatarUri: String = ""
 )
 private data class WorldEntry(
     val id: String = UUID.randomUUID().toString(),
@@ -749,6 +750,8 @@ private fun HuanJingApp() {
                             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF25253A))) {
                                 Column(Modifier.fillMaxWidth().padding(14.dp)) {
                                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                        CharacterAvatar(character.avatarUri, 52)
+                                        Spacer(Modifier.width(10.dp))
                                         Text(character.name, color = Color.White, fontWeight = FontWeight.Bold)
                                         Spacer(Modifier.weight(1f))
                                         TextButton(onClick = {
@@ -1064,6 +1067,27 @@ private fun HuanJingApp() {
     }
 }
 
+
+@Composable
+private fun CharacterAvatar(uri: String, size: Int) {
+    val context = LocalContext.current
+    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = uri) {
+        value = if (uri.isBlank()) null else withContext(Dispatchers.IO) {
+            try { context.contentResolver.openInputStream(Uri.parse(uri))?.use { BitmapFactory.decodeStream(it) } }
+            catch (_: Exception) { null }
+        }
+    }
+    if (bitmap != null) {
+        Image(bitmap = bitmap!!.asImageBitmap(), contentDescription = "角色头像",
+            modifier = Modifier.size(size.dp), contentScale = ContentScale.Crop)
+    } else {
+        Box(Modifier.size(size.dp).background(Color(0xFF39334F)),
+            contentAlignment = androidx.compose.ui.Alignment.Center) {
+            Text("✦", color = Color(0xFFB69CFF), fontSize = (size / 2).sp)
+        }
+    }
+}
+
 @Composable
 private fun CharacterEditorDialog(
     initial: CharacterCard?,
@@ -1085,11 +1109,32 @@ private fun CharacterEditorDialog(
     var postHistory by remember { mutableStateOf(initial?.postHistoryInstructions ?: "") }
     var greetings by remember { mutableStateOf(initial?.alternateGreetings?.joinToString("\n---\n") ?: "") }
     var tags by remember { mutableStateOf(initial?.tags?.joinToString(", ") ?: "") }
+    var avatarUri by remember { mutableStateOf(initial?.avatarUri ?: "") }
+    val context = LocalContext.current
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) try {
+            context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            avatarUri = uri.toString()
+        } catch (_: Exception) { }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial == null) "创建角色卡" else "编辑角色卡") },
         text = {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.heightIn(max = 520.dp)) {
+                item {
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        CharacterAvatar(avatarUri, 72)
+                        Column(Modifier.weight(1f)) {
+                            Text("角色头像", fontWeight = FontWeight.Bold)
+                            Text("从相册选择图片，保存在本机", color = Color.Gray, fontSize = 11.sp)
+                            Row {
+                                TextButton(onClick = { avatarPicker.launch(arrayOf("image/*")) }) { Text("选择图片") }
+                                TextButton(onClick = { avatarUri = "" }) { Text("移除") }
+                            }
+                        }
+                    }
+                }
                 item { OutlinedTextField(name, { name = it }, label = { Text("角色名称 *") }, singleLine = true) }
                 item { OutlinedTextField(description, { description = it }, label = { Text("简介 / 外貌") }, minLines = 2) }
                 item { OutlinedTextField(personality, { personality = it }, label = { Text("性格") }, minLines = 2) }
@@ -1120,7 +1165,8 @@ private fun CharacterEditorDialog(
                     relationship = relationship,
                     characterGoal = characterGoal,
                     postHistoryInstructions = postHistory,
-                    alternateGreetings = greetings.split("\n---\n").map { it.trim() }.filter { it.isNotEmpty() }
+                    alternateGreetings = greetings.split("\n---\n").map { it.trim() }.filter { it.isNotEmpty() },
+                    avatarUri = avatarUri
                 ))
             }) { Text("保存") }
         },
@@ -1399,7 +1445,8 @@ private fun charactersToJson(cards: List<CharacterCard>): JSONArray = JSONArray(
         .put("long_memory", card.longMemory)
         .put("speech_style", card.speechStyle).put("relationship", card.relationship)
         .put("character_goal", card.characterGoal).put("post_history_instructions", card.postHistoryInstructions)
-        .put("alternate_greetings", JSONArray(card.alternateGreetings))) }
+        .put("alternate_greetings", JSONArray(card.alternateGreetings))
+        .put("avatar_uri", card.avatarUri)) }
 }
 
 private fun loadCharacters(prefs: android.content.SharedPreferences): List<CharacterCard> {
@@ -1432,7 +1479,8 @@ private fun parseCharacterArray(array: JSONArray): List<CharacterCard> = (0 unti
         relationship = o.optString("relationship"),
         characterGoal = o.optString("character_goal"),
         postHistoryInstructions = o.optString("post_history_instructions"),
-        alternateGreetings = jsonArrayStrings(o.optJSONArray("alternate_greetings"))
+        alternateGreetings = jsonArrayStrings(o.optJSONArray("alternate_greetings")),
+        avatarUri = o.optString("avatar_uri")
     )
 }
 
@@ -1453,7 +1501,8 @@ private fun parseCharacterBundle(raw: String): Pair<CharacterCard, List<WorldEnt
         relationship = data.optString("relationship"),
         characterGoal = data.optString("character_goal"),
         postHistoryInstructions = data.optString("post_history_instructions"),
-        alternateGreetings = jsonArrayStrings(data.optJSONArray("alternate_greetings"))
+        alternateGreetings = jsonArrayStrings(data.optJSONArray("alternate_greetings")),
+        avatarUri = data.optString("avatar_uri")
     )
     val book = data.optJSONObject("character_book")
     val array = book?.optJSONArray("entries") ?: JSONArray()
@@ -1495,6 +1544,7 @@ private fun exportCharacterCard(card: CharacterCard, worldEntries: List<WorldEnt
         .put("speech_style", card.speechStyle).put("relationship", card.relationship)
         .put("character_goal", card.characterGoal).put("post_history_instructions", card.postHistoryInstructions)
         .put("alternate_greetings", JSONArray(card.alternateGreetings))
+        .put("avatar_uri", card.avatarUri)
         .put("character_book", JSONObject().put("name", "${card.name} 世界书").put("entries", entries))
     return JSONObject().put("spec", "chara_card_v2").put("spec_version", "2.0").put("data", data).toString(2)
 }
