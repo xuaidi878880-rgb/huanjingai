@@ -96,16 +96,6 @@ private fun HuanJingApp() {
             catch (_: Exception) { null }
         }
     }
-    val wallpaperPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) {
-            try {
-                context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                chatWallpaperUri = uri.toString()
-                prefs.edit().putString("chat_wallpaper_uri", chatWallpaperUri).apply()
-                status = "聊天背景已更新"
-            } catch (e: Exception) { status = "背景图片读取失败：" + (e.message ?: "权限不足") }
-        }
-    }
     var primaryBaseUrl by remember { mutableStateOf(prefs.getString("primaryBaseUrl", prefs.getString("baseUrl", "https://api.openai.com/v1")) ?: "") }
     var primaryApiKey by remember { mutableStateOf(prefs.getString("primaryApiKey", prefs.getString("apiKey", "")) ?: "") }
     var primaryModel by remember { mutableStateOf(prefs.getString("primaryModel", prefs.getString("model", "gpt-4o-mini")) ?: "") }
@@ -144,6 +134,16 @@ private fun HuanJingApp() {
     var draft by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("请在设置中填写可用的 AI 接口") }
+    val wallpaperPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                chatWallpaperUri = uri.toString()
+                prefs.edit().putString("chat_wallpaper_uri", chatWallpaperUri).apply()
+                status = "聊天背景已更新"
+            } catch (e: Exception) { status = "背景图片读取失败：" + (e.message ?: "权限不足") }
+        }
+    }
     var showCharacterEditor by remember { mutableStateOf(false) }
     var editingCharacter by remember { mutableStateOf<CharacterCard?>(null) }
     var showWorldEditor by remember { mutableStateOf(false) }
