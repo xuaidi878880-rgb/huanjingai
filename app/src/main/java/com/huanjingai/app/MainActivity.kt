@@ -713,8 +713,25 @@ private fun HuanJingApp() {
                     }
                     Text("支持完整角色设定、关系动机、表达风格、开场白及 V2 角色卡导入导出。已内置示例角色：灵儿。", color = Color.Gray, fontSize = 12.sp)
                     Spacer(Modifier.height(10.dp))
+                    var characterQuery by remember { mutableStateOf("") }
+                    OutlinedTextField(
+                        value = characterQuery,
+                        onValueChange = { characterQuery = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("搜索角色名称、简介或标签") },
+                        placeholder = { Text("输入角色名或标签") }
+                    )
+                    val filteredCharacters = characters.filter { character ->
+                        val query = characterQuery.trim()
+                        query.isEmpty() || character.name.contains(query, ignoreCase = true) ||
+                            character.description.contains(query, ignoreCase = true) ||
+                            character.personality.contains(query, ignoreCase = true) ||
+                            character.tags.any { it.contains(query, ignoreCase = true) }
+                    }
+                    Text("显示 ${filteredCharacters.size} / ${characters.size} 个角色", color = Color.Gray, fontSize = 11.sp)
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(characters, key = { it.id }) { character ->
+                        items(filteredCharacters, key = { it.id }) { character ->
                             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF25253A))) {
                                 Column(Modifier.fillMaxWidth().padding(14.dp)) {
                                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
